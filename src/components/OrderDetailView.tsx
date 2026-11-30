@@ -448,20 +448,65 @@ export function OrderDetailView({
 
         {delivery ? (
           <Section icon={delivery.type === 'delivery' ? Truck : Building2} heading={delivery.type === 'delivery' ? 'Delivery' : 'Pickup'}>
-            {delivery.type === 'pickup' && delivery.pickupLocation ? (
-              <dl className="divide-y">
-                <Row label="Location">{delivery.pickupLocation.name}</Row>
-                {delivery.pickupLocation.address ? <Row label="Address">{delivery.pickupLocation.address}</Row> : null}
-                {delivery.pickupLocation.contactPerson ? <Row label="Contact">{delivery.pickupLocation.contactPerson}</Row> : null}
-                {delivery.pickupLocation.contactPhone ? <Row label="Phone">{delivery.pickupLocation.contactPhone}</Row> : null}
-                {delivery.pickupLocation.operatingHours ? <Row label="Hours">{delivery.pickupLocation.operatingHours}</Row> : null}
-              </dl>
-            ) : null}
-            {delivery.type === 'pickup' && delivery.pickupLocation?.gmapLink ? (
-              <Button asChild variant="outline" size="sm" className="mt-3">
-                <a href={delivery.pickupLocation.gmapLink} target="_blank" rel="noopener noreferrer"><MapPin />Open in Google Maps</a>
-              </Button>
-            ) : null}
+            {delivery.type === 'pickup' ? (() => {
+              const pickupCoords =
+                deliveryPoint?.location?.coordinates?.length === 2
+                  ? deliveryPoint.location.coordinates
+                  : partner?.location?.coordinates?.length === 2
+                    ? partner.location.coordinates
+                    : null;
+              const pickupMapUrl =
+                delivery.pickupLocation?.gmapLink ||
+                (pickupCoords && (pickupCoords[0] || pickupCoords[1])
+                  ? `https://www.google.com/maps/search/?api=1&query=${pickupCoords[1]},${pickupCoords[0]}`
+                  : null);
+              const pickupPlace =
+                delivery.pickupLocation?.name ||
+                delivery.partnerDeliveryPoint ||
+                (partner?.businessName ? `${partner.businessName} (Main counter)` : 'In-store pickup');
+              const pickupContact =
+                delivery.pickupLocation?.contactPhone ||
+                deliveryPoint?.contactNumber ||
+                (partner?.phoneNumbers?.length ? partner.phoneNumbers.join(', ') : partner?.phone);
+              const pickupAddr =
+                delivery.pickupLocation?.address || (!delivery.partnerDeliveryPoint ? addressText(partner?.address) : '');
+              const slotDateLabel = delivery.scheduledSlot?.date
+                ? new Date(`${String(delivery.scheduledSlot.date)}T00:00:00Z`).toLocaleDateString('en-IN', {
+                    dateStyle: 'long',
+                    timeZone: 'UTC',
+                  })
+                : null;
+              return (
+                <>
+                  <dl className="divide-y">
+                    <Row label={delivery.partnerDeliveryPoint ? 'Pickup point' : 'Location'}>{pickupPlace}</Row>
+                    {slotDateLabel ? (
+                      <Row label="Pickup slot">
+                        <span>
+                          {slotDateLabel}
+                          {delivery.scheduledSlot?.label ? (
+                            <span className="block text-xs text-muted-foreground">{delivery.scheduledSlot.label}</span>
+                          ) : null}
+                        </span>
+                      </Row>
+                    ) : null}
+                    {order.deliveryNumber ? <Row label="Delivery tag"><span className="font-mono">#{order.deliveryNumber}</span></Row> : null}
+                    {pickupContact ? <Row label="Contact">{pickupContact}</Row> : null}
+                    {pickupAddr ? <Row label="Address">{pickupAddr}</Row> : null}
+                    {delivery.pickupLocation?.contactPerson ? <Row label="Contact person">{delivery.pickupLocation.contactPerson}</Row> : null}
+                    {delivery.pickupLocation?.operatingHours ? <Row label="Hours">{delivery.pickupLocation.operatingHours}</Row> : null}
+                    {order.deliveryVerifiedAt ? (
+                      <Row label="Handover">Collected ({formatDate(String(order.deliveryVerifiedAt), 'short')})</Row>
+                    ) : null}
+                  </dl>
+                  {pickupMapUrl ? (
+                    <Button asChild variant="outline" size="sm" className="mt-3">
+                      <a href={pickupMapUrl} target="_blank" rel="noopener noreferrer"><MapPin />Open in Google Maps</a>
+                    </Button>
+                  ) : null}
+                </>
+              );
+            })() : null}
             {delivery.type === 'delivery' ? (
               <div className="space-y-1 text-sm">
                 {delivery.recipientName || delivery.recipientPhone ? (

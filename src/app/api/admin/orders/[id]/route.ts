@@ -37,7 +37,7 @@ export async function GET(
     let partnerInfo = null;
     const partnerId = orderData.partnerId || orderData.deliveryOption?.partnerId;
     if (partnerId && /^[0-9a-fA-F]{24}$/.test(String(partnerId))) {
-      const partner = await Partner.findById(partnerId).select('businessName phoneNumbers deliveryPoints address').lean();
+      const partner = await Partner.findById(partnerId).select('businessName phoneNumbers deliveryPoints address location').lean();
       if (partner) partnerInfo = partner;
     }
 

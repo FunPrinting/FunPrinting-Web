@@ -140,7 +140,8 @@ export async function GET(
           email: partner.email,
           phoneNumbers: partner.phoneNumbers,
           deliveryPoints: partner.deliveryPoints,
-          address: partner.address
+          address: partner.address,
+          location: partner.location,
         };
       }
     }
