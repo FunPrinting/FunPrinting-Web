@@ -236,6 +236,10 @@ function OrderPageContent() {
     setCounting(true);
     const added: OrderFile[] = [];
     for (const file of list.slice(0, room)) {
+      if (file.size > 50 * 1024 * 1024) {
+        toast.error(`“${file.name}” is larger than the 50 MB limit. Compress or split it first.`);
+        continue;
+      }
       try {
         const { pages, estimated } = await countPages(file);
         const doc = makeFile(file, pages, options, estimated);
@@ -578,7 +582,11 @@ function OrderPageContent() {
                   index={i}
                   onChange={(patch) => updateFile(f.id, patch)}
                   onRemove={() => removeFile(f.id)}
-                  onRetryUpload={() => uploadSingleFile(f.id, f.file)}
+                  onRetryUpload={() => {
+                    void uploadSingleFile(f.id, f.file).catch((err) => {
+                      toast.error(err instanceof Error ? err.message : 'Upload failed');
+                    });
+                  }}
                 />
               ))}
               {editingCartId ? null : files.length ? (

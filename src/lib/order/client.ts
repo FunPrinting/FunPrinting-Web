@@ -123,66 +123,14 @@ export interface UploadResult {
   pageCount?: number;
 }
 
-/** Uploads one file with real progress (uses direct R2 presigned PUT when configured). */
-export async function uploadFile(
+const SERVER_FALLBACK_MAX_BYTES = 4 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+function uploadViaMultipart(
   file: File,
   onProgress: (fraction: number) => void,
   signal?: AbortSignal
 ): Promise<UploadResult> {
-  if (signal?.aborted) {
-    throw new DOMException('Upload aborted', 'AbortError');
-  }
-
-  // 1. Try direct browser-to-R2 presigned upload (bypasses Vercel 4.5 MB payload limit)
-  const presignRes = await fetch('/api/upload-presign', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fileName: file.name,
-      contentType: file.type,
-      fileSize: file.size,
-      purpose: 'order',
-    }),
-    signal,
-  });
-
-  if (presignRes.status === 401) throw new Error('Please sign in again to upload.');
-  if (presignRes.status === 413) throw new Error(`“${file.name}” is too large. The limit is 50 MB.`);
-  const presignData = await presignRes.json().catch(() => null);
-  if (!presignRes.ok) {
-    throw new Error(presignData?.error || `Upload failed (${presignRes.status})`);
-  }
-
-  if (presignData?.supported && presignData.uploadUrl && presignData.fileUrl) {
-    await putFileWithProgress(
-      presignData.uploadUrl,
-      file,
-      presignData.contentType || file.type || 'application/octet-stream',
-      (p) => onProgress(p * 0.9),
-      signal
-    );
-
-    const finRes = await fetch('/api/upload-finalize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileUrl: presignData.fileUrl,
-        fileName: file.name,
-        fileType: presignData.contentType || file.type,
-      }),
-      signal,
-    });
-    const finData = await finRes.json().catch(() => null);
-    if (finRes.status === 401) throw new Error('Please sign in again to upload.');
-    if (finRes.status === 413) throw new Error(`“${file.name}” is too large. The limit is 50 MB.`);
-    if (!finRes.ok || !finData?.success || !finData?.receipt) {
-      throw new Error(finData?.error || (finRes.status >= 500 ? 'Server error while processing upload. Please try again.' : `Upload failed (${finRes.status})`));
-    }
-    onProgress(1);
-    return { receipt: finData.receipt, pageCount: finData.pageCount };
-  }
-
-  // 2. Fallback to legacy multipart upload (when R2 is not configured)
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       return reject(new DOMException('Upload aborted', 'AbortError'));
@@ -220,4 +168,88 @@ export async function uploadFile(
     body.append('file', file);
     xhr.send(body);
   });
+}
+
+/** Uploads one file with real progress (uses direct R2 presigned PUT when configured, falling back to /api/upload-file for <=4 MB). */
+export async function uploadFile(
+  file: File,
+  onProgress: (fraction: number) => void,
+  signal?: AbortSignal
+): Promise<UploadResult> {
+  if (signal?.aborted) {
+    throw new DOMException('Upload aborted', 'AbortError');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(`“${file.name}” is too large. The limit is 50 MB.`);
+  }
+
+  // 1. Try direct browser-to-R2 presigned upload (bypasses Vercel 4.5 MB payload limit)
+  const presignRes = await fetch('/api/upload-presign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: file.name,
+      contentType: file.type,
+      fileSize: file.size,
+      purpose: 'order',
+    }),
+    signal,
+  });
+
+  if (presignRes.status === 401) throw new Error('Please sign in again to upload.');
+  if (presignRes.status === 413) throw new Error(`“${file.name}” is too large. The limit is 50 MB.`);
+  const presignData = await presignRes.json().catch(() => null);
+  if (!presignRes.ok) {
+    throw new Error(presignData?.error || `Upload failed (${presignRes.status})`);
+  }
+
+  if (presignData?.supported && presignData.uploadUrl && presignData.fileUrl) {
+    try {
+      await putFileWithProgress(
+        presignData.uploadUrl,
+        file,
+        presignData.contentType || file.type || 'application/octet-stream',
+        (p) => onProgress(p * 0.9),
+        signal
+      );
+    } catch (directErr) {
+      if ((directErr as { name?: string })?.name === 'AbortError' || signal?.aborted) {
+        throw directErr;
+      }
+      // Mobile carriers/CORS can block direct R2 PUT; fall back through same-origin /api/upload-file when under Vercel's 4.5 MB cap
+      if (file.size <= SERVER_FALLBACK_MAX_BYTES) {
+        return uploadViaMultipart(file, onProgress, signal);
+      }
+      // For larger files, retry direct PUT once before surfacing the error
+      await putFileWithProgress(
+        presignData.uploadUrl,
+        file,
+        presignData.contentType || file.type || 'application/octet-stream',
+        (p) => onProgress(p * 0.9),
+        signal
+      );
+    }
+
+    const finRes = await fetch('/api/upload-finalize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileUrl: presignData.fileUrl,
+        fileName: file.name,
+        fileType: presignData.contentType || file.type,
+      }),
+      signal,
+    });
+    const finData = await finRes.json().catch(() => null);
+    if (finRes.status === 401) throw new Error('Please sign in again to upload.');
+    if (finRes.status === 413) throw new Error(`“${file.name}” is too large. The limit is 50 MB.`);
+    if (!finRes.ok || !finData?.success || !finData?.receipt) {
+      throw new Error(finData?.error || (finRes.status >= 500 ? 'Server error while processing upload. Please try again.' : `Upload failed (${finRes.status})`));
+    }
+    onProgress(1);
+    return { receipt: finData.receipt, pageCount: finData.pageCount };
+  }
+
+  // 2. Fallback to legacy multipart upload (when R2 is not configured)
+  return uploadViaMultipart(file, onProgress, signal);
 }

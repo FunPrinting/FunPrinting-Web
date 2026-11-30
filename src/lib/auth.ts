@@ -232,7 +232,7 @@ export const authOptions: NextAuthOptions = {
   logger: {
     error(code, metadata) {
       const errObj = metadata instanceof Error ? metadata : metadata?.error;
-      const msg = errObj?.message || '';
+      const msg = errObj?.message || (metadata as { message?: string } | undefined)?.message || '';
       const isOAuthCallback = code === 'OAUTH_CALLBACK_ERROR' || code === 'OAUTH_CALLBACK_HANDLER_ERROR';
       // User clicked "Cancel" on Google consent or college Google Workspace blocked the app
       if (isOAuthCallback && msg === 'access_denied') {
@@ -242,6 +242,15 @@ export const authOptions: NextAuthOptions = {
       // Browser/WebView stripped OAuth state or PKCE cookie, or stale callback URL was revisited
       if (isOAuthCallback && /State cookie was missing|PKCE code verifier was missing/i.test(msg)) {
         console.warn(`[next-auth][warn][${code}] ${msg} (client browser/in-app webview missing OAuth cookie)`);
+        return;
+      }
+      // Client browser aborted /api/auth/session on tab switch, navigation, or brief offline state
+      if (
+        code === 'CLIENT_FETCH_ERROR' &&
+        ((metadata as { client?: unknown } | undefined)?.client ||
+          /Failed to fetch|Load failed|NetworkError|aborted/i.test(msg))
+      ) {
+        console.info(`[next-auth][info][${code}] Transient client session fetch failure: ${msg || 'aborted'}`);
         return;
       }
       console.error(`[next-auth][error][${code}]`, `\nhttps://next-auth.js.org/errors#${code.toLowerCase()}`, msg, metadata);

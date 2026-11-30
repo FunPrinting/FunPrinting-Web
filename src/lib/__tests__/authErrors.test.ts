@@ -36,6 +36,15 @@ describe('authOptions logger & pages', () => {
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(errSpy).not.toHaveBeenCalled();
 
+      authOptions.logger?.error?.('CLIENT_FETCH_ERROR', {
+        error: new TypeError('Failed to fetch'),
+        url: '/api/auth/session',
+        message: 'Failed to fetch',
+        client: 'true',
+      });
+      expect(infoSpy).toHaveBeenCalledTimes(2);
+      expect(errSpy).not.toHaveBeenCalled();
+
       authOptions.logger?.error?.('OAUTH_CALLBACK_ERROR', new Error('invalid_client'));
       expect(errSpy).toHaveBeenCalledTimes(1);
     } finally {

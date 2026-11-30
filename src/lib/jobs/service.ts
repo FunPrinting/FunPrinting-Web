@@ -404,7 +404,7 @@ export async function reportJob(jobId: string, actor: Required<PartnerActor>, re
     const device = await PartnerDevice.findOne({ deviceId: actor.deviceId }).select('name').lean<{ name?: string } | null>();
     update = {
       $set: { status: 'printed', printedAt: now, printedBy: { deviceId: actor.deviceId, deviceName: device?.name, printer: printerName } },
-      $unset: { claim: '' },
+      $unset: { claim: '', needsAttention: '' },
       $inc: { version: 1 },
       $push: { history: event('printed', actorLabel(actor), `${device?.name ?? 'device'}${on}`) },
     };
