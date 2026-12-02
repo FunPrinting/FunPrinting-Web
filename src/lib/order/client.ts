@@ -18,6 +18,9 @@ function base64Of(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+const XHR_UPLOAD_TIMEOUT_MS = 120_000;
+const FINALIZE_TIMEOUT_MS = 65_000;
+
 function putFileWithProgress(
   uploadUrl: string,
   file: File,
@@ -37,6 +40,7 @@ function putFileWithProgress(
     signal?.addEventListener('abort', onAbort, { once: true });
 
     xhr.open('PUT', uploadUrl);
+    xhr.timeout = XHR_UPLOAD_TIMEOUT_MS;
     xhr.setRequestHeader('Content-Type', contentType);
     if (onProgress) {
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
@@ -144,6 +148,7 @@ function uploadViaMultipart(
     signal?.addEventListener('abort', onAbort, { once: true });
 
     xhr.open('POST', '/api/upload-file');
+    xhr.timeout = XHR_UPLOAD_TIMEOUT_MS;
     xhr.responseType = 'json';
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onerror = () => {
@@ -168,6 +173,90 @@ function uploadViaMultipart(
     body.append('file', file);
     xhr.send(body);
   });
+}
+
+async function finalizeDirectUploadOnce(
+  fileUrl: string,
+  fileName: string,
+  fileType: string,
+  signal?: AbortSignal
+): Promise<{
+  status: number;
+  data: { success?: boolean; error?: string; receipt?: string; pageCount?: number } | null;
+}> {
+  if (signal?.aborted) {
+    throw new DOMException('Upload aborted', 'AbortError');
+  }
+  const attemptController = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => attemptController.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    attemptController.abort();
+  }, FINALIZE_TIMEOUT_MS);
+
+  try {
+    const finRes = await fetch('/api/upload-finalize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileUrl, fileName, fileType }),
+      signal: attemptController.signal,
+    });
+    const finData = await finRes.json().catch(() => null);
+    return { status: finRes.status, data: finData };
+  } catch (err) {
+    if (signal?.aborted) {
+      throw new DOMException('Upload aborted', 'AbortError');
+    }
+    if (timedOut) {
+      return Promise.reject(Object.assign(new Error('Processing timed out. Please tap Retry.'), { name: 'FinalizeTimeoutError' }));
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+async function finalizeDirectUpload(
+  fileUrl: string,
+  fileName: string,
+  fileType: string,
+  signal?: AbortSignal
+): Promise<UploadResult> {
+  const nonRetryable = (msg: string) => Object.assign(new Error(msg), { retryable: false });
+  let lastError: unknown;
+
+  // Retry once for transient network/timeout/5xx stalls since the object is already in R2.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { status, data } = await finalizeDirectUploadOnce(fileUrl, fileName, fileType, signal);
+      if (status === 401) throw nonRetryable('Please sign in again to upload.');
+      if (status === 413) throw nonRetryable(`“${fileName}” is too large. The limit is 50 MB.`);
+      if (status >= 200 && status < 300 && data?.success && data.receipt) {
+        return { receipt: data.receipt, pageCount: data.pageCount };
+      }
+      const message =
+        data?.error ||
+        (status >= 500 ? 'Server error while processing upload. Please try again.' : `Upload failed (${status})`);
+      throw Object.assign(new Error(message), { retryable: status >= 500 });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) {
+        throw err;
+      }
+      const retryable =
+        (err as { retryable?: boolean })?.retryable !== undefined
+          ? Boolean((err as { retryable?: boolean }).retryable)
+          : true;
+      lastError = err;
+      if (!retryable || attempt === 1) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 /** Uploads one file with real progress (uses direct R2 presigned PUT when configured, falling back to /api/upload-file for <=4 MB). */
@@ -230,24 +319,15 @@ export async function uploadFile(
       );
     }
 
-    const finRes = await fetch('/api/upload-finalize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileUrl: presignData.fileUrl,
-        fileName: file.name,
-        fileType: presignData.contentType || file.type,
-      }),
-      signal,
-    });
-    const finData = await finRes.json().catch(() => null);
-    if (finRes.status === 401) throw new Error('Please sign in again to upload.');
-    if (finRes.status === 413) throw new Error(`“${file.name}” is too large. The limit is 50 MB.`);
-    if (!finRes.ok || !finData?.success || !finData?.receipt) {
-      throw new Error(finData?.error || (finRes.status >= 500 ? 'Server error while processing upload. Please try again.' : `Upload failed (${finRes.status})`));
-    }
+    onProgress(0.92);
+    const result = await finalizeDirectUpload(
+      presignData.fileUrl,
+      file.name,
+      presignData.contentType || file.type,
+      signal
+    );
     onProgress(1);
-    return { receipt: finData.receipt, pageCount: finData.pageCount };
+    return result;
   }
 
   // 2. Fallback to legacy multipart upload (when R2 is not configured)

@@ -184,7 +184,16 @@ function OrderPageContent() {
 
           return result;
         } catch (err: any) {
-          if (controller.signal.aborted) throw err;
+          if (controller.signal.aborted) {
+            setFiles((prev) =>
+              prev.map((f) =>
+                f.id === fileId && f.uploadStatus === 'uploading'
+                  ? { ...f, uploadStatus: 'idle', uploadProgress: 0 }
+                  : f
+              )
+            );
+            throw err;
+          }
           const msg = err instanceof Error ? err.message : 'Upload failed';
           setFiles((prev) =>
             prev.map((f) => (f.id === fileId ? { ...f, uploadStatus: 'error', uploadError: msg } : f))

@@ -87,7 +87,11 @@ export function FileCard({
             {file.uploadStatus === 'uploading' && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
                 <Loader2 className="size-3 animate-spin" />
-                <span>Uploading {Math.round(file.uploadProgress ?? 0)}%</span>
+                <span>
+                  {Math.round(file.uploadProgress ?? 0) >= 90
+                    ? 'Verifying & counting…'
+                    : `Uploading ${Math.round(file.uploadProgress ?? 0)}%`}
+                </span>
               </span>
             )}
 
