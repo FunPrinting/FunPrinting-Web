@@ -5,7 +5,84 @@ import bcrypt from 'bcryptjs';
 import connectDB from './mongodb';
 import User from '@/models/User';
 
-export const authOptions: NextAuthOptions = {
+function hostMatchesCookieDomain(host: string | null | undefined, cookieDomain: string): boolean {
+  if (!host) return true;
+  const cleanHost = host.split(':')[0].toLowerCase();
+  const cleanDomain = cookieDomain.replace(/^\./, '').toLowerCase();
+  return cleanHost === cleanDomain || cleanHost.endsWith(`.${cleanDomain}`);
+}
+
+function buildCookiesConfig(host?: string | null): NextAuthOptions['cookies'] {
+  // Cookie domain is optionally configured via COOKIE_DOMAIN env var (e.g. .funprinting.store)
+  // for cross-subdomain SSO. Skip on Vercel preview deployments and any host that doesn't match
+  // COOKIE_DOMAIN (e.g. *.vercel.app production aliases) so browsers accept host-only cookies.
+  const rawDomain = process.env.COOKIE_DOMAIN;
+  const cookieDomain =
+    process.env.VERCEL_ENV !== 'preview' && rawDomain && hostMatchesCookieDomain(host, rawDomain)
+      ? rawDomain
+      : undefined;
+  if (!cookieDomain) return undefined;
+
+  const isProduction = process.env.NODE_ENV === 'production';
+  const useSecureCookies = isProduction && !process.env.NEXTAUTH_URL?.startsWith('http://');
+  const cookiePrefix = useSecureCookies ? '__Secure-' : '';
+
+  return {
+    sessionToken: {
+      name: `${cookiePrefix}next-auth.session-token`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+        domain: cookieDomain,
+      },
+    },
+    callbackUrl: {
+      name: `${cookiePrefix}next-auth.callback-url`,
+      options: {
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+        domain: cookieDomain,
+      },
+    },
+    csrfToken: {
+      name: `${useSecureCookies ? '__Host-' : ''}next-auth.csrf-token`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+      },
+    },
+    pkceCodeVerifier: {
+      name: `${cookiePrefix}next-auth.pkce.code_verifier`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+        domain: cookieDomain,
+        maxAge: 1800,
+      },
+    },
+    state: {
+      name: `${cookiePrefix}next-auth.state`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+        domain: cookieDomain,
+        maxAge: 1800,
+      },
+    },
+  };
+}
+
+export function getAuthOptions(host?: string | null): NextAuthOptions {
+  return {
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
@@ -221,6 +298,11 @@ export const authOptions: NextAuthOptions = {
         if (getApex(parsedUrl.hostname) === getApex(parsedBase.hostname)) {
           return url;
         }
+        // Also allow our known Vercel deployment hosts alongside the custom domain
+        const knownVercelHosts = new Set(['funprintingstore.vercel.app', 'fun-printing.vercel.app']);
+        if (knownVercelHosts.has(parsedUrl.hostname.toLowerCase())) {
+          return url;
+        }
       } catch {}
       return baseUrl;
     },
@@ -262,70 +344,9 @@ export const authOptions: NextAuthOptions = {
   session: {
     strategy: 'jwt',
   },
-  cookies: (() => {
-    // Cookie domain is optionally configured via COOKIE_DOMAIN env var (e.g. .funprinting.store)
-    // for cross-subdomain SSO. Skip on Vercel preview deployments (*.vercel.app) so browsers
-    // do not reject cookies whose Domain attribute doesn't match the preview host.
-    const rawDomain = process.env.COOKIE_DOMAIN;
-    const cookieDomain = process.env.VERCEL_ENV !== 'preview' && rawDomain ? rawDomain : undefined;
-    if (!cookieDomain) return undefined;
-
-    const isProduction = process.env.NODE_ENV === 'production';
-    const useSecureCookies = isProduction && !process.env.NEXTAUTH_URL?.startsWith('http://');
-    const cookiePrefix = useSecureCookies ? '__Secure-' : '';
-
-    return {
-      sessionToken: {
-        name: `${cookiePrefix}next-auth.session-token`,
-        options: {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          secure: useSecureCookies,
-          domain: cookieDomain,
-        },
-      },
-      callbackUrl: {
-        name: `${cookiePrefix}next-auth.callback-url`,
-        options: {
-          sameSite: 'lax',
-          path: '/',
-          secure: useSecureCookies,
-          domain: cookieDomain,
-        },
-      },
-      csrfToken: {
-        name: `${useSecureCookies ? '__Host-' : ''}next-auth.csrf-token`,
-        options: {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          secure: useSecureCookies,
-        },
-      },
-      pkceCodeVerifier: {
-        name: `${cookiePrefix}next-auth.pkce.code_verifier`,
-        options: {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          secure: useSecureCookies,
-          domain: cookieDomain,
-          maxAge: 1800,
-        },
-      },
-      state: {
-        name: `${cookiePrefix}next-auth.state`,
-        options: {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          secure: useSecureCookies,
-          domain: cookieDomain,
-          maxAge: 1800,
-        },
-      },
-    };
-  })(),
+  cookies: buildCookiesConfig(host),
   secret: process.env.NEXTAUTH_SECRET,
-};
+  };
+}
+
+export const authOptions: NextAuthOptions = getAuthOptions();

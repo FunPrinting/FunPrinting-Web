@@ -62,12 +62,19 @@ function isSafeRedirect(target: string, reqUrl: string): string | null {
   return null;
 }
 
+function hostMatchesCookieDomain(host: string, cookieDomain: string): boolean {
+  const cleanHost = host.split(':')[0].toLowerCase();
+  const cleanDomain = cookieDomain.replace(/^\./, '').toLowerCase();
+  return cleanHost === cleanDomain || cleanHost.endsWith(`.${cleanDomain}`);
+}
+
 function appendLogoutHeaders(req: NextRequest, headers: Headers) {
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || '';
   const proto = req.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
   const secure = process.env.NODE_ENV === 'production' || proto === 'https';
   const rawEnvDomain = process.env.VERCEL_ENV !== 'preview' ? process.env.COOKIE_DOMAIN : undefined;
-  const apex = rawEnvDomain || getApexDomain(host);
+  const scopedEnvDomain = rawEnvDomain && hostMatchesCookieDomain(host, rawEnvDomain) ? rawEnvDomain : undefined;
+  const apex = scopedEnvDomain || getApexDomain(host);
 
   // Collect both known cookie names and any dynamic/chunked NextAuth cookies present on the request
   const names = new Set<string>(AUTH_COOKIE_NAMES);

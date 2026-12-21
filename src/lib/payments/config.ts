@@ -15,12 +15,24 @@ export function isRouteEnabled(): boolean {
   return process.env.RAZORPAY_ROUTE_ENABLED === '1';
 }
 
+const KNOWN_PUBLIC_ORIGINS = new Set([
+  'https://www.funprinting.store',
+  'https://funprinting.store',
+  'https://funprintingstore.vercel.app',
+  'https://fun-printing.vercel.app',
+]);
+
 /**
- * Base URL for Razorpay callbacks. APP_BASE_URL wins (set it in production);
- * otherwise the request's own origin, so preview deployments call back to themselves.
+ * Base URL for Razorpay callbacks. Keeps known FunPrinting public origins
+ * (including Vercel domains) so customers return to the domain they checked out on;
+ * otherwise APP_BASE_URL wins in production, falling back to requestOrigin.
  */
 export function appBaseUrl(requestOrigin: string): string {
-  return (process.env.APP_BASE_URL || requestOrigin).replace(/\/+$/, '');
+  const cleanOrigin = requestOrigin.replace(/\/+$/, '');
+  if (KNOWN_PUBLIC_ORIGINS.has(cleanOrigin.toLowerCase())) {
+    return cleanOrigin;
+  }
+  return (process.env.APP_BASE_URL || cleanOrigin).replace(/\/+$/, '');
 }
 
 export function callbackUrl(requestOrigin: string): string {

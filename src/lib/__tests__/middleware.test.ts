@@ -120,4 +120,17 @@ describe('Enterprise Subdomain Middleware', () => {
       expect(res.status).toBe(200);
     });
   });
+
+  describe('Vercel Platform Domains (*.vercel.app)', () => {
+    it('keeps /admin on funprintingstore.vercel.app and fun-printing.vercel.app without subdomain redirect', () => {
+      for (const host of ['funprintingstore.vercel.app', 'fun-printing.vercel.app']) {
+        const req = makeRequest(`https://${host}/admin/orders`, host);
+        const res = middleware(req);
+
+        expect(res.status).toBe(200);
+        expect(res.headers.get('location')).toBeNull();
+        expect(res.headers.get('x-middleware-rewrite')).toBeNull();
+      }
+    });
+  });
 });

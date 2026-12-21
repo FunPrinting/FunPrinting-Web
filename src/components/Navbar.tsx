@@ -85,6 +85,12 @@ function useAdminPortalUrl() {
         return;
       }
 
+      // Platform domains (*.vercel.app) serve /admin directly without a wildcard subdomain
+      if (lower.endsWith('.vercel.app')) {
+        setAdminUrl('/admin');
+        return;
+      }
+
       // Strip leading 'www.' from host
       const apex = lower.replace(/^www\./, '');
       setAdminUrl(`${protocol}//admin.${apex}${portSuffix}`);

@@ -46,4 +46,25 @@ describe('/api/auth/logout', () => {
     const unsafeRes = await GET(unsafeReq);
     expect(unsafeRes.status).toBe(200);
   });
+
+  it('ignores mismatched COOKIE_DOMAIN on vercel.app hosts so host-only logout cookies work', async () => {
+    const prevCookieDomain = process.env.COOKIE_DOMAIN;
+    process.env.COOKIE_DOMAIN = '.funprinting.store';
+    try {
+      for (const host of ['funprintingstore.vercel.app', 'fun-printing.vercel.app']) {
+        const req = new NextRequest(`https://${host}/api/auth/logout`, {
+          method: 'POST',
+          headers: { host },
+        });
+        const res = await POST(req);
+        expect(res.status).toBe(200);
+        const setCookies = res.headers.getSetCookie();
+        expect(setCookies.some((c) => c.includes('Domain=.funprinting.store'))).toBe(false);
+        expect(setCookies.some((c) => c.startsWith('__Secure-next-auth.session-token=;') && !c.includes('Domain='))).toBe(true);
+      }
+    } finally {
+      if (prevCookieDomain === undefined) delete process.env.COOKIE_DOMAIN;
+      else process.env.COOKIE_DOMAIN = prevCookieDomain;
+    }
+  });
 });

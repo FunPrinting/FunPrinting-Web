@@ -20,13 +20,16 @@ export function middleware(request: NextRequest) {
   const lowerHost = (hostname || '').toLowerCase();
 
   const isLocalHost = lowerHost.includes('localhost') || lowerHost === '127.0.0.1';
+  // Platform deployment domains (*.vercel.app) do not support wildcard admin.* subdomains;
+  // serve /admin/* directly on those hosts instead of redirecting to admin.<host>.
+  const isPlatformHost = lowerHost.endsWith('.vercel.app');
   const parts = lowerHost.split('.');
 
   // Subdomain prefix (default: 'admin')
   const targetSubdomain = (process.env.ADMIN_SUBDOMAIN || 'admin').toLowerCase();
 
   // Dynamic subdomain check: works on admin.funprinting.store, admin.localhost, etc.
-  const isSubdomainAdmin = parts.length > (isLocalHost ? 1 : 2) && parts[0] === targetSubdomain;
+  const isSubdomainAdmin = !isPlatformHost && parts.length > (isLocalHost ? 1 : 2) && parts[0] === targetSubdomain;
 
   const { pathname, search } = request.nextUrl;
 
@@ -112,7 +115,7 @@ export function middleware(request: NextRequest) {
   // e.g. www.funprinting.store/admin/templates -> admin.funprinting.store/templates
   // Can be bypassed by setting REDIRECT_ADMIN_SUBDOMAIN='false' if ever needed.
   const redirectEnabled = process.env.REDIRECT_ADMIN_SUBDOMAIN !== 'false';
-  if (redirectEnabled && (pathname === '/admin' || pathname.startsWith('/admin/'))) {
+  if (redirectEnabled && !isPlatformHost && (pathname === '/admin' || pathname.startsWith('/admin/'))) {
     const adminSubPath = pathname.replace(/^\/admin/, '') || '/';
     const protocol = request.headers.get('x-forwarded-proto') || (isLocalHost ? 'http' : 'https');
     const portSuffix = port ? `:${port}` : '';
