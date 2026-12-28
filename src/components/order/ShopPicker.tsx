@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
 import { Bike, Building2, Check, ChevronDown, List, Loader2, LocateFixed, Map as MapIcon, MapPin, Phone, Store, Truck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { estimateAtShop, type OrderFile } from '@/lib/order/files';
@@ -9,10 +8,8 @@ import type { PartnerPricing } from '@/lib/payments/quote';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
-const MapComponent = dynamic(() => import('@/components/MapComponent'), {
-  ssr: false,
-  loading: () => <Skeleton className="h-[500px] w-full rounded-xl" />,
-});
+import FpMap from '@/components/maps/FpMap';
+import { deliveryPointMarkerId, partnersToMarkers, shopMarkerId } from '@/lib/maps/helpers';
 
 /** What a shop offers for home delivery (from /api/partners/nearby). */
 export interface ShopDeliverySummary {
@@ -313,6 +310,8 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           ...s,
           _id: shop.shopId,
           businessName: shop.name,
+          code: shop.code,
+          address: shop.address ?? s.address,
           location: shop.location?.coordinates?.length === 2 ? { coordinates: shop.location.coordinates } : s.location,
           deliveryPoints: i === 0 ? s.deliveryPoints : [],
           calculatedPrice,
@@ -320,6 +319,14 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
       }),
     [shops, files]
   );
+
+  const mapMarkers = useMemo(() => partnersToMarkers(mapPartners), [mapPartners]);
+  const selectedMapId = selectedLoc?.mapId ?? value?.shopId ?? value?.id;
+  const selectedMarkerId = selectedMapId
+    ? value?.deliveryPoint
+      ? deliveryPointMarkerId(selectedMapId, value.deliveryPoint)
+      : shopMarkerId(selectedMapId)
+    : null;
 
   // Pagination for Option A (10 locations per page)
   const totalLocations = allLocations.length;
@@ -374,20 +381,20 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
 
       {/* Map View */}
       {view === 'map' ? (
-        <div className="overflow-hidden rounded-xl border">
-          <MapComponent
-            userLocation={where ? [where.lat, where.lng] : undefined}
-            partners={mapPartners}
-            onSelectPartner={(marker, dpName) => {
-              const target = allLocations.find(
-                (l) => l.mapId === marker._id && (dpName ? l.deliveryPoint === dpName : l.type === 'shop')
-              );
-              if (target) chooseLocation(target);
-            }}
-            selectedPartnerId={selectedLoc?.mapId ?? value?.shopId ?? value?.id}
-            selectedDeliveryPoint={value?.deliveryPoint}
-          />
-        </div>
+        <FpMap
+          height={500}
+          markers={mapMarkers}
+          userLocation={where}
+          selectedId={selectedMarkerId}
+          onMarkerClick={(marker) => {
+            const target = allLocations.find(
+              (l) => l.mapId === marker.refId && (marker.deliveryPoint ? l.deliveryPoint === marker.deliveryPoint : l.type === 'shop')
+            );
+            if (target) chooseLocation(target);
+          }}
+          ariaLabel="Map of pickup locations. Choose a pin to pick that location."
+          fallbackAddress={selectedLoc?.address}
+        />
       ) : shops === null ? (
         <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
       ) : !paginatedLocations.length ? (

@@ -47,3 +47,6 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 /blob-report/
+
+# MapLibre worker (copied by scripts/copy-maplibre-worker.mjs)
+/public/vendor/

@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { ShopServices } from './ShopServices';
 import { getPublicShop } from '@/lib/shops/public';
 import { generateMetadata as seoMetadata } from '@/lib/seo';
+import FpMap from '@/components/maps/FpMap';
+import { addressMapLink, externalMapLinks, fromGeoJson, type FpMarker } from '@/lib/maps/helpers';
 
 /**
  * /s/<code>: the page a shop's QR poster opens (when the customer app is not installed;
@@ -39,12 +41,10 @@ export default async function ShopPage({ params }: { params: Promise<{ code: str
   const { shop, products } = found;
   const orderHref = (product?: string) => `/order?shop=${encodeURIComponent(shop.code)}${product ? `&product=${encodeURIComponent(product)}` : ''}`;
   const address = [shop.address.street, shop.address.city, shop.address.state, shop.address.zipCode].filter(Boolean).join(', ');
-  const coords = shop.location?.coordinates;
-  const mapUrl = coords
-    ? `https://www.google.com/maps/search/?api=1&query=${coords[1]},${coords[0]}`
-    : address
-      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${shop.name}, ${address}`)}`
-      : null;
+  const point = fromGeoJson(shop.location?.coordinates);
+  const links = point ? externalMapLinks(point, shop.name) : null;
+  const mapUrl = links?.google ?? (address ? addressMapLink(`${shop.name}, ${address}`) : null);
+  const marker: FpMarker | null = point ? { id: `shop:${shop.code}`, kind: 'shop', ...point, title: shop.name, subtitle: address || undefined, code: shop.code } : null;
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pb-28 pt-6 sm:pb-10 sm:pt-10">
@@ -64,7 +64,15 @@ export default async function ShopPage({ params }: { params: Promise<{ code: str
                   <>
                     {' · '}
                     <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline-offset-4 hover:underline">
-                      Open in Maps
+                      Open in Google Maps
+                    </a>
+                  </>
+                ) : null}
+                {links ? (
+                  <>
+                    {' · '}
+                    <a href={links.apple} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline-offset-4 hover:underline">
+                      Apple Maps
                     </a>
                   </>
                 ) : null}
@@ -73,7 +81,7 @@ export default async function ShopPage({ params }: { params: Promise<{ code: str
           ) : mapUrl ? (
             <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-medium text-primary underline-offset-4 hover:underline">
               <MapPin className="size-4" aria-hidden />
-              Open in Maps
+              Open in Google Maps
             </a>
           ) : null}
           {shop.openHours ? (
@@ -83,6 +91,18 @@ export default async function ShopPage({ params }: { params: Promise<{ code: str
             </p>
           ) : null}
         </div>
+        {marker ? (
+          <FpMap
+            height={200}
+            markers={[marker]}
+            interactive={false}
+            zoom={16}
+            ariaLabel={`Map showing ${shop.name}`}
+            fallbackAddress={address || undefined}
+            fallbackLabel={shop.name}
+            className="mt-3"
+          />
+        ) : null}
         <Button asChild size="lg" className="mt-2 hidden h-11 px-5 text-base sm:inline-flex">
           <Link href={orderHref()}>
             <Upload aria-hidden />
