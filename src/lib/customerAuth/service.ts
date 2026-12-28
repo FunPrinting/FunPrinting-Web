@@ -243,7 +243,8 @@ export async function revokeCustomerDevice(deviceId: string, reason: string): Pr
   await connectDB();
   const res = await CustomerDevice.updateOne(
     { deviceId, revokedAt: { $exists: false } },
-    { $set: { revokedAt: new Date(), revokedReason: reason.slice(0, 200) } }
+    // A signed-out device gets no more notifications
+    { $set: { revokedAt: new Date(), revokedReason: reason.slice(0, 200) }, $unset: { expoPushToken: '', pushPlatform: '', pushTokenUpdatedAt: '' } }
   );
   return res.modifiedCount > 0;
 }

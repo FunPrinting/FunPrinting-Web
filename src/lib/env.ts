@@ -72,6 +72,9 @@ const serverEnvSchema = z.object({
   QSTASH_CURRENT_SIGNING_KEY: optionalString,
   QSTASH_NEXT_SIGNING_KEY: optionalString,
 
+  // Expo push notifications (src/lib/push/expo.ts); only needed when the Expo project
+  // has enhanced push security turned on
+  EXPO_ACCESS_TOKEN: optionalString,
   // Rate limiting
   UPSTASH_REDIS_REST_URL: optionalUrl,
   UPSTASH_REDIS_REST_TOKEN: optionalString,

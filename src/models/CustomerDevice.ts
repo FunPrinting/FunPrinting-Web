@@ -24,6 +24,10 @@ export interface ICustomerDevice {
   lastIp?: string;
   revokedAt?: Date;
   revokedReason?: string;
+  /** Expo push token of this installation (POST /api/customer/push-token); unset: no notifications. */
+  expoPushToken?: string;
+  pushPlatform?: 'ios' | 'android';
+  pushTokenUpdatedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,6 +47,9 @@ const deviceSchema = new Schema<ICustomerDevice>(
     lastIp: String,
     revokedAt: Date,
     revokedReason: String,
+    expoPushToken: { type: String, maxlength: 255 },
+    pushPlatform: { type: String, enum: ['ios', 'android'] },
+    pushTokenUpdatedAt: Date,
   },
   { timestamps: true, collection: 'customer_devices' }
 );
@@ -50,6 +57,7 @@ const deviceSchema = new Schema<ICustomerDevice>(
 deviceSchema.index({ refreshTokenHash: 1 });
 deviceSchema.index({ previousRefreshTokenHash: 1 }, { sparse: true });
 deviceSchema.index({ userId: 1, revokedAt: 1 });
+deviceSchema.index({ expoPushToken: 1 }, { sparse: true });
 
 export default (mongoose.models.CustomerDevice as mongoose.Model<ICustomerDevice>) ||
   mongoose.model<ICustomerDevice>('CustomerDevice', deviceSchema);
