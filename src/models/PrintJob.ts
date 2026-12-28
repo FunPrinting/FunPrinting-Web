@@ -30,11 +30,17 @@ export interface JobFile {
   name: string;
   mime?: string;
   pages?: number;
-  pageSize: 'A4' | 'A3';
+  pageSize: 'A4' | 'A3' | 'Legal';
   color: 'color' | 'bw' | 'mixed';
   sided: 'single' | 'double';
   copies: number;
   colorPages?: number[];
+  // Catalogue options (src/lib/catalog.ts) the shop has to carry out; absent on older jobs
+  product?: string;
+  bindingType?: 'spiral' | 'perfect' | 'staple';
+  lamination?: boolean;
+  plasticFile?: boolean;
+  perSheet?: number;
 }
 
 export interface JobEvent {
@@ -115,11 +121,16 @@ const fileSchema = new Schema<JobFile>(
     name: { type: String, required: true },
     mime: String,
     pages: Number,
-    pageSize: { type: String, enum: ['A4', 'A3'], default: 'A4' },
+    pageSize: { type: String, enum: ['A4', 'A3', 'Legal'], default: 'A4' },
     color: { type: String, enum: ['color', 'bw', 'mixed'], default: 'bw' },
     sided: { type: String, enum: ['single', 'double'], default: 'single' },
     copies: { type: Number, default: 1, min: 1 },
     colorPages: [Number],
+    product: String,
+    bindingType: { type: String, enum: ['spiral', 'perfect', 'staple'] },
+    lamination: Boolean,
+    plasticFile: Boolean,
+    perSheet: Number,
   },
   { _id: false }
 );

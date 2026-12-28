@@ -29,7 +29,7 @@ export interface IOrder {
     generatedPDF?: string;
   };
   printingOptions: {
-    pageSize: 'A4' | 'A3';
+    pageSize: 'A4' | 'A3' | 'Legal';
     color: 'color' | 'bw' | 'mixed';
     sided: 'single' | 'double';
     copies: number;
@@ -44,7 +44,7 @@ export interface IOrder {
       bwPages: number[];    // Array of page numbers that should be printed in B&W
     }>;
     fileOptions?: Array<{ // Per-file printing options (new format)
-      pageSize: 'A4' | 'A3';
+      pageSize: 'A4' | 'A3' | 'Legal';
       color: 'color' | 'bw' | 'mixed';
       sided: 'single' | 'double';
       copies: number;
@@ -52,6 +52,12 @@ export interface IOrder {
         colorPages: number[];
         bwPages: number[];
       };
+      // Catalogue options (src/lib/catalog.ts); absent on older orders
+      product?: string;
+      bindingType?: 'spiral' | 'perfect' | 'staple';
+      lamination?: boolean;
+      plasticFile?: boolean;
+      perSheet?: number;
     }>;
   };
   paymentMethod?: 'online' | 'cod';
@@ -206,7 +212,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
   printingOptions: {
     pageSize: {
       type: String,
-      enum: ['A4', 'A3'],
+      enum: ['A4', 'A3', 'Legal'],
       required: true,
     },
     color: {

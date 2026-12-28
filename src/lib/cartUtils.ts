@@ -7,7 +7,7 @@
 import { DEFAULT_PARTNER_PRICING, type PartnerPricing } from '@/lib/payments/quote';
 
 export interface CartItemPrintingOptions {
-    pageSize: 'A4' | 'A3';
+    pageSize: 'A4' | 'A3' | 'Legal';
     color: 'color' | 'bw' | 'mixed';
     sided: 'single' | 'double';
     copies: number;

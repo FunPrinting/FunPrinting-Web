@@ -33,7 +33,7 @@ interface Order {
   originalFileName?: string;
   originalFileNames?: string[];
   templateData?: { templateType?: string; formData?: Record<string, string | number | boolean>; generatedPDF?: string };
-  printingOptions: { pageSize: 'A4' | 'A3'; color: 'color' | 'bw' | 'mixed'; sided: 'single' | 'double'; copies: number; pageCount?: number };
+  printingOptions: { pageSize: 'A4' | 'A3' | 'Legal'; color: 'color' | 'bw' | 'mixed'; sided: 'single' | 'double'; copies: number; pageCount?: number };
   deliveryOption?: {
     type: 'pickup' | 'delivery';
     pickupLocation?: { name: string; address: string };
