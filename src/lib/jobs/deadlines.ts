@@ -4,7 +4,7 @@ import connectDB from '@/lib/mongodb';
 import Order from '@/models/Order';
 import PrintJob, { WAITING_JOB_STATUSES, type IPrintJob } from '@/models/PrintJob';
 import { getActivePartner } from '@/lib/jobs/assign';
-import { announce, event, hashToken, isAcknowledged, JobError } from '@/lib/jobs/service';
+import { announce, event, hashToken, isAcknowledged, JobError, jobActorLabel, type JobActor } from '@/lib/jobs/service';
 import { STATUS_RANK } from '@/lib/partnerOrderTransitions';
 import { sendRefundEmail, sendShopDelayEmail } from '@/lib/jobs/emails';
 import { logger } from '@/lib/logger';
@@ -80,14 +80,19 @@ export async function handleRefundDeadline(jobId: string): Promise<string> {
  *   nor claimed it; checked in the same update, so a shop accepting at the same moment wins.
  * - Without `force`: refused once the shop has started (job claimed/printing, or the
  *   order moved to processing or later from the shop's order list).
- * - `force` (admins): allowed until the job is printed.
+ * - `force` (admins, and the shop itself): allowed until the job is printed.
+ * `actor` is a label ('system', 'customer', 'device:<id>') or a JobActor; a partner
+ * actor is recorded as `cancelled_by_shop`.
  * The refund is recorded before calling Razorpay and retried by reconcile if it fails.
  */
 export async function cancelJob(
   orderId: string,
-  opts: { reason: string; actor: string; refund: boolean; force?: boolean; untakenOnly?: boolean }
+  opts: { reason: string; actor: string | JobActor; refund: boolean; force?: boolean; untakenOnly?: boolean }
 ): Promise<{ cancelled: boolean; refundId?: string; refundPending?: boolean }> {
   await connectDB();
+  const actor = typeof opts.actor === 'string' ? opts.actor : jobActorLabel(opts.actor);
+  const historyType = typeof opts.actor !== 'string' && opts.actor.type === 'partner' ? 'cancelled_by_shop' : 'cancelled';
+  const viaDevice = typeof opts.actor !== 'string' && opts.actor.deviceId ? ` · via device:${opts.actor.deviceId}` : '';
   const job = await PrintJob.findOne({ orderId }).lean<IPrintJob | null>();
   const order = await Order.findOne({ orderId }).lean<Record<string, any> | null>();
   if (!order) throw new JobError('Order not found', 404);
@@ -113,7 +118,7 @@ export async function cancelJob(
       $set: { status: 'cancelled' },
       $unset: { claim: '', acceptBy: '', refundBy: '', customerChoice: '' },
       $inc: { version: 1 },
-      $push: { history: event('cancelled', opts.actor, opts.reason) },
+      $push: { history: event(historyType, actor, `${opts.reason}${viaDevice}`) },
     });
     if (res.modifiedCount === 0) throw new JobError('The shop has just taken this order, so it was not cancelled', 409);
     if (job.partnerId) await announce(job, job.partnerId, 'cancelled');
@@ -129,14 +134,14 @@ export async function cancelJob(
     if (paymentRef) {
       // Money kept by the platform: a held partner share needs an admin decision
       const { default: Payment } = await import('@/models/Payment');
-      await Payment.updateOne({ referenceId: paymentRef, partnerAccountId: { $exists: true } }, { $set: { needsReview: `Order cancelled without refund by ${opts.actor}; partner share still held` } });
+      await Payment.updateOne({ referenceId: paymentRef, partnerAccountId: { $exists: true } }, { $set: { needsReview: `Order cancelled without refund by ${actor}; partner share still held` } });
     }
     return { cancelled: true };
   }
   if (order.paymentMethod === 'cod' || !paymentRef || order.paymentStatus !== 'completed') return { cancelled: true };
 
   const { requestRefund } = await import('@/lib/payments/refunds');
-  const refundId = await requestRefund(paymentRef, { reason: opts.reason, actor: opts.actor });
+  const refundId = await requestRefund(paymentRef, { reason: opts.reason, actor });
   if (order.customerInfo?.email) {
     await sendRefundEmail({ to: order.customerInfo.email, name: order.customerInfo.name, orderId, reason: opts.reason });
   }

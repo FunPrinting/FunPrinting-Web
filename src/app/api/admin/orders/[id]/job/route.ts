@@ -28,14 +28,17 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
 }
 
 const actionSchema = z.discriminatedUnion('action', [
-  // Put the job back in its shop's queue (creates it for orders paid before jobs existed)
-  z.object({ action: z.literal('resend'), force: z.boolean().default(false) }),
+  // Emergency override: put the job back in its shop's queue (creates it for orders paid
+  // before jobs existed). Shops retry and reprint their own jobs; admins must give a reason.
+  z.object({ action: z.literal('resend'), force: z.boolean().default(false), overrideReason: z.string().trim().max(300).optional() }),
   // Cancel; refund in full unless refund is false. force: even if printing started
   z.object({ action: z.literal('cancel'), reason: z.string().trim().min(3).max(200), refund: z.boolean().default(true), force: z.boolean().default(false) }),
 ]);
 
 /**
- * POST /api/admin/orders/[id]/job — { action: 'resend' | 'cancel', ... }
+ * POST /api/admin/orders/[id]/job
+ *   { action: 'resend', force?, overrideReason }   emergency override; 400 without a reason
+ *   { action: 'cancel', reason, refund?, force? }  cancel and refund (money)
  * Orders stay with the customer's chosen shop; there is no reassignment.
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -52,7 +55,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   try {
     if (body.action === 'resend') {
-      const job = await resendJob(orderId, admin.email, body.force);
+      if (!body.overrideReason) return NextResponse.json({ success: false, error: 'overrideReason is required: shops resend their own jobs; admins only override in an emergency' }, { status: 400 });
+      const job = await resendJob(orderId, { type: 'admin', id: admin.email }, { force: body.force, reason: body.overrideReason });
+      log.warn({ orderId, force: body.force, reason: body.overrideReason }, 'admin override: job resent');
       return NextResponse.json({ success: true, job });
     }
 

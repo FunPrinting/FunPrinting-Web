@@ -62,6 +62,12 @@ Auth: the partner device token (`Authorization: Bearer`), plus `x-device-id` (a 
 | `… { action: 'report', status: 'printed' }` | Done |
 | `… { action: 'report', status: 'failed', error }` | Failed; back in the queue |
 | `… { action: 'report', status: 'release' }` | Give it back without printing |
+| `… { action: 'retry' }` | Failed, queued, or stuck (device lease ran out) job back to the queue; clears the claim, `needsAttention`, `lastError`, `failureCount` |
+| `… { action: 'reprint', reason? }` | Printed job printed again (unlimited, logged, `reprintCount` + 1). No second payout release, no invoice. 409 if the order is cancelled/refunded |
+| `… { action: 'cancel', reason }` | Cancel before printing (reason 3–200 chars, shown to the customer). Online payments refunded; COD/unpaid just cancelled. 409 once printed |
+| `… { action: 'dismiss_attention' }` | Clear the `needsAttention` flag |
+
+`retry`, `reprint`, `cancel` and `dismiss_attention` need no device id, so the web dashboard (NextAuth session, no `Authorization` header) uses the same route. Another shop's job is always 404. History records them as `retried`, `reprinted`, `cancelled_by_shop`, `attention_dismissed` with actor `partner:<partnerId>` (plus `via device:<id>` in the detail when sent from an app). Job objects include `needsAttention`, `lastError`, `failureCount` (failures since the last retry/reprint) and `reprintCount`.
 
 Devices fetch the job list on start-up, on every socket reconnect, and when the socket server sends `jobs:available`. The socket carries no job data, so a device that was offline misses nothing. Two devices can't print the same job: a claim is atomic, and a device that stops reporting loses its lease after 5 minutes.
 
@@ -84,9 +90,13 @@ Orders paid before this system have no job and are left alone. If an admin uses 
 
 ## Admin
 
-`POST /api/admin/orders/<id>/job` (also on the admin order page, "Print job" panel):
-- `{ action: 'resend', force? }`: put a waiting or failed job back in its shop's queue; `force` re-queues a job that was taken or printed (prints again).
+Admins handle money and policy; shops manage their own orders. The admin order page shows the job read-only, with cancel and refund, and an **Emergency override** section.
+
+`POST /api/admin/orders/<id>/job`:
+- `{ action: 'resend', force?, overrideReason }`: emergency override; 400 without a non-empty `overrideReason`, which is saved in the history (`resent` / `resent_forced`, detail `override: …`). `force` re-queues a job that was taken or printed (prints again).
 - `{ action: 'cancel', reason, refund = true, force = false }`.
+
+`PATCH /api/admin/orders/<id>` `{ status, overrideReason }`: emergency status change; 400 without `overrideReason`, logged in the job history as `admin_override`.
 
 `GET /api/admin/orders/<id>/job` returns the job with its full history.
 
