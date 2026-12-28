@@ -131,6 +131,7 @@ export function ChatThread({
                   )}
                 >
                   {m.body}
+                  <OrderCardsSummary metadata={m.metadata} />
                 </div>
               </div>
             );
@@ -168,3 +169,24 @@ export function ChatThread({
   );
 }
 
+
+/** Read-only text for chat-order cards (staff view; the customer sees tappable cards in /chat). */
+function OrderCardsSummary({ metadata }: { metadata?: Record<string, unknown> }) {
+  if (metadata?.kind !== 'order_bot' || !Array.isArray(metadata.cards)) return null;
+  const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const lines = (metadata.cards as Array<Record<string, any>>).map((c) => {
+    if (c.type === 'item') return `📄 ${c.fileName}: ${c.summary}`;
+    if (c.type === 'quote') return `💰 Quote ${rupees(c.quote?.total ?? 0)} (${c.deliveryLabel})`;
+    if (c.type === 'payment') return `💳 ${c.status === 'paid' ? 'Paid' : c.status === 'cod_placed' ? 'Cash on pickup' : c.status === 'expired' ? 'Link expired' : 'Payment pending'} ${rupees(c.total ?? 0)}`;
+    if (c.type === 'order_status') return `📦 ${c.label}`;
+    return null;
+  }).filter(Boolean);
+  if (!lines.length) return null;
+  return (
+    <ul className="mt-1.5 space-y-0.5 border-t border-current/15 pt-1.5 text-xs opacity-90">
+      {lines.map((l, i) => (
+        <li key={i}>{l}</li>
+      ))}
+    </ul>
+  );
+}

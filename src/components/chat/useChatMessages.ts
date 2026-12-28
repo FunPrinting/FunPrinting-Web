@@ -19,6 +19,8 @@ interface Options {
   pollMs?: number;
   /** Called with the full GET payload (conversation, order, draft…) after each fetch. */
   onPayload?: (data: Record<string, unknown>) => void;
+  /** Extra query parameters for every fetch (e.g. the draft version the client has). */
+  extraQuery?: () => Record<string, string>;
 }
 
 /**
@@ -26,7 +28,7 @@ interface Options {
  * "load older" paging. See src/lib/chat/cursor.ts for why only GET results move the
  * polling cursor.
  */
-export function useChatMessages({ conversationId, role, pollMs = 3500, onPayload }: Options) {
+export function useChatMessages({ conversationId, role, pollMs = 3500, onPayload, extraQuery }: Options) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasOlder, setHasOlder] = useState(false);
@@ -34,9 +36,11 @@ export function useChatMessages({ conversationId, role, pollMs = 3500, onPayload
   const cursorRef = useRef<MessageCursor | null>(null);
   const oldestRef = useRef<ChatMsg | null>(null);
   const payloadRef = useRef(onPayload);
+  const extraRef = useRef(extraQuery);
   useEffect(() => {
     payloadRef.current = onPayload;
-  }, [onPayload]);
+    extraRef.current = extraQuery;
+  }, [onPayload, extraQuery]);
 
   const url = useCallback(
     (qs: URLSearchParams) => `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages?${qs.toString()}`,
@@ -45,7 +49,7 @@ export function useChatMessages({ conversationId, role, pollMs = 3500, onPayload
 
   const fetchPage = useCallback(
     async (mode: 'initial' | 'newer' | 'older') => {
-      const qs = new URLSearchParams({ role });
+      const qs = new URLSearchParams({ role, ...(extraRef.current?.() ?? {}) });
       if (mode === 'newer') {
         if (!cursorRef.current) return;
         qs.set('after', cursorRef.current.at);

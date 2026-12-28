@@ -12,6 +12,17 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import type { DraftSummary } from '@/lib/chatOrder/types';
+
+const DRAFT_STATE_LABEL: Record<DraftSummary['state'], string> = {
+  collecting: 'Customer is building the order',
+  quoted: 'Price shown, waiting for the customer',
+  awaiting_payment: 'Order placed, payment pending',
+  paid: 'Paid',
+  cancelled: 'Cancelled',
+};
+
+const paise = (p?: number) => (p === undefined ? '' : `₹${(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
 
 interface PartnerConversation {
   conversationId: string;
@@ -27,6 +38,8 @@ interface PartnerConversation {
   aiPausedUntil?: string;
   needsHumanAttention?: boolean;
   escalationReason?: string;
+  /** Set for chats where the customer orders through the assistant (/chat). */
+  draftSummary?: DraftSummary;
   orderSummary?: {
     status: string;
     paymentMethod: 'online' | 'cod';
@@ -374,6 +387,9 @@ export function PartnerChatDashboard({
                           {c.needsHumanAttention ? (
                             <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">Needs reply</Badge>
                           ) : null}
+                          {c.draftSummary && (c.draftSummary.items.length || c.draftSummary.orderId) ? (
+                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">Chat order</Badge>
+                          ) : null}
                           {c.unreadPartner > 0 ? (
                             <Badge className="h-5 min-w-5 justify-center px-1.5 text-[10px]">{c.unreadPartner}</Badge>
                           ) : null}
@@ -416,7 +432,7 @@ export function PartnerChatDashboard({
                           ) : (
                             <Pause className="size-3 text-muted-foreground" />
                           )}
-                          {isAiPaused ? 'Resume AI' : 'Pause AI'}
+                          {isAiPaused ? 'Hand back to assistant' : 'Pause AI'}
                         </Button>
                         {activeConv.orderId ? (
                           <Badge variant="outline" className="font-mono">#{activeConv.orderId}</Badge>
@@ -477,6 +493,31 @@ export function PartnerChatDashboard({
                             Approve &amp; Print
                           </Button>
                         </div>
+                      </div>
+                    ) : null}
+
+                    {activeConv.draftSummary && (activeConv.draftSummary.items.length || activeConv.draftSummary.orderId) ? (
+                      <div className="rounded-lg border bg-accent/40 px-3 py-2.5 text-xs" aria-label="Chat order summary">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-foreground">
+                            Chat order · {DRAFT_STATE_LABEL[activeConv.draftSummary.state]}
+                            {activeConv.draftSummary.paymentMethod === 'cod' ? ' (Cash on pickup)' : ''}
+                          </p>
+                          {activeConv.draftSummary.total !== undefined ? (
+                            <span className="font-semibold tabular-nums">{paise(activeConv.draftSummary.total)}</span>
+                          ) : null}
+                        </div>
+                        <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
+                          {activeConv.draftSummary.items.map((it, i) => (
+                            <li key={i} className="truncate">
+                              <span className="font-medium text-foreground">{it.fileName}</span> · {it.pages} pg · {it.summary}
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-1 text-muted-foreground">{activeConv.draftSummary.delivery}</p>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          Replying here pauses the assistant for this chat; use “Hand back to assistant” when you are done.
+                        </p>
                       </div>
                     ) : null}
 
