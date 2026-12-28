@@ -2,45 +2,23 @@ import { cache } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import {
-  ArrowRight,
-  Book,
-  BookOpen,
-  Clock,
-  FileText,
-  FolderOpen,
-  IdCard,
-  Images,
-  Layers,
-  MapPin,
-  Paperclip,
-  Printer,
-  ScrollText,
-  SquareUser,
-  Store,
-  Upload,
-  type LucideIcon,
-} from 'lucide-react';
+import { Clock, MapPin, Store, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import type { ProductIcon, ProductUnit } from '@/lib/catalog';
+import { ShopServices } from './ShopServices';
 import { getPublicShop } from '@/lib/shops/public';
 import { generateMetadata as seoMetadata } from '@/lib/seo';
 
 /**
  * /s/<code>: the page a shop's QR poster opens (when the customer app is not installed;
  * with the app, App Links / Universal Links open the app instead, see /.well-known/*).
- * Shows the shop and what it offers; every card leads to /order with this shop chosen.
+ * Shows the shop and what it offers (the same service cards as /order); the chosen card
+ * continues to /order with this shop and that service chosen.
  */
 
 export const revalidate = 60;
 
-const ICONS: Record<ProductIcon, LucideIcon> = { FileText, Printer, ScrollText, BookOpen, Book, Paperclip, Layers, FolderOpen, SquareUser, IdCard, Images };
-const UNIT: Record<ProductUnit, string> = { page: 'page', book: 'book', sheet: 'sheet', item: 'item' };
 
 const load = cache((code: string) => getPublicShop(code));
-
-const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
   const { code } = await params;
@@ -117,49 +95,9 @@ export default async function ShopPage({ params }: { params: Promise<{ code: str
         <h2 id="services-heading" className="text-base font-semibold">
           What you can print here
         </h2>
-        {products.length ? (
-          <ul className="mt-3 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3">
-            {products.map((p) => {
-              const Icon = ICONS[p.icon] ?? FileText;
-              return (
-                <li key={p.id}>
-                  <Link href={orderHref(p.id)} className="group block h-full rounded-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-                    <Card className="h-full transition-colors group-hover:ring-primary/40">
-                      <CardContent className="flex h-full items-start gap-3">
-                        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                          <Icon className="size-5" aria-hidden />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-medium text-foreground">{p.label}</span>
-                          <span className="mt-0.5 block text-xs text-muted-foreground">{p.description}</span>
-                          <span className="mt-2 block text-sm font-semibold tabular-nums">
-                            from {rupees(p.fromPrice)} <span className="font-normal text-muted-foreground">/ {UNIT[p.unit]}</span>
-                          </span>
-                        </span>
-                        <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
-                      </CardContent>
-                    </Card>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="mt-3 rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-            This shop has not listed its services yet. You can still upload your files and see the price.
-          </p>
-        )}
+        <ShopServices shopCode={shop.code} products={products} />
       </section>
 
-      {/* Mobile: the main action stays in reach of the thumb */}
-      <div className="fixed inset-x-0 bottom-0 border-t bg-background/95 p-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:hidden">
-        <Button asChild size="lg" className="h-12 w-full text-base">
-          <Link href={orderHref()}>
-            <Upload aria-hidden />
-            Upload files
-          </Link>
-        </Button>
-      </div>
     </main>
   );
 }

@@ -147,7 +147,7 @@ export function FileCard({
       <div className="grid gap-4 border-t p-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <p className="text-sm font-medium" id={id('size')}>Paper</p>
-          <Segmented label="Paper size" value={file.pageSize} onChange={(pageSize) => onChange({ pageSize })} options={[{ value: 'A4', label: 'A4' }, { value: 'A3', label: 'A3' }]} />
+          <Segmented label="Paper size" value={file.pageSize} onChange={(pageSize) => onChange({ pageSize })} options={[{ value: 'A4', label: 'A4' }, { value: 'A3', label: 'A3' }, { value: 'Legal', label: 'Legal' }]} />
         </div>
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Sides</p>

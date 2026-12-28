@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { Banknote, CalendarClock, CheckCircle2, FileText, Images, Loader2, Lock, MapPin, ShoppingCart, Store, Truck } from 'lucide-react';
+import { Banknote, CalendarClock, CheckCircle2, FileText, Loader2, Lock, MapPin, ShoppingCart, Store, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
@@ -15,11 +15,13 @@ import type { ScheduledSlotSelection } from '@/lib/scheduling';
 import { FileCard } from '@/components/order/FileCard';
 import { FileDropzone } from '@/components/order/FileDropzone';
 import { PhotoSheetBuilder, type PhotoSheetReady } from '@/components/photo/PhotoSheetBuilder';
-import { isPhotoProductId } from '@/lib/photo/layout';
+import { ServiceStep, type ShopProductsSeed } from '@/components/order/ServiceStep';
+import { isPhotoProductId, type PhotoProductId } from '@/lib/photo/layout';
 import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
 import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
-import { presetForProduct } from '@/lib/order/productPreset';
+import { applyServiceToFile, EMPTY_SELECTION, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
+import { getProduct, type ProductId } from '@/lib/catalog';
 import { addToCart, dataUrlToFile, fileToDataUrl, generateCartId, getCart, getCartItem, removeFromCart, updateCartItem, type CartItem } from '@/lib/cartUtils';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -119,9 +121,15 @@ function OrderPageContent() {
   const [editingCartId, setEditingCartId] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
   // Arriving from a shop's QR link (/s/<code> → /order?shop=<code>&product=<id>): that shop is chosen
+  // A scanned or typed shop code (ServiceStep) asks again with a new n
   const shopCode = search.get('shop');
+  const [shopRequest, setShopRequest] = useState(() => (shopCode ? { code: shopCode, n: 0 } : null));
   const [shopFromLink, setShopFromLink] = useState<'loading' | 'pinned' | 'off'>(shopCode ? 'loading' : 'off');
-  const productPreset = useMemo(() => presetForProduct(search.get('product')), [search]);
+  const [shopSeed, setShopSeed] = useState<ShopProductsSeed | null>(null);
+  // Step 1: the service card the customer tapped (preselected by ?product=) and the options it presets
+  const [service, setService] = useState(() => selectService(EMPTY_SELECTION, search.get('product')));
+  const productPreset = useMemo(() => presetForNewFiles(service), [service]);
+  const fileInput = useRef<HTMLInputElement>(null);
   // Cart items loaded by "Checkout": removed from the cart once payment starts
   const fromCart = useRef<string[]>([]);
   const receipts = useRef(new Map<string, string>());
@@ -246,7 +254,7 @@ function OrderPageContent() {
 
   // ── Adding documents ───────────────────────────────��───────────────
   const addFiles = useCallback(async (list: File[], explicit?: Partial<PrintOptions>) => {
-    const options = explicit ?? productPreset ?? undefined;
+    const options = explicit ?? productPreset;
     const room = MAX_FILES - filesRef.current.length;
     if (room <= 0) return toast.error(`You can add up to ${MAX_FILES} documents per order.`);
     if (list.length > room) toast.error(`Only the first ${room} documents were added (${MAX_FILES} per order).`);
@@ -288,6 +296,7 @@ function OrderPageContent() {
 
   // ── Photo sheets (passport photos, ID card copies, mini prints) ─────
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoChoice, setPhotoChoice] = useState<{ product?: PhotoProductId; products?: PhotoProductId[] }>({});
   const addPhotoSheet = (sheet: PhotoSheetReady) => {
     if (filesRef.current.length >= MAX_FILES) return toast.error(`You can add up to ${MAX_FILES} documents per order.`);
     // The card shows the server's preview; checkout uses the receipt of the generated PDF
@@ -297,7 +306,8 @@ function OrderPageContent() {
     setFiles((prev) => [...prev, doc]);
     setPhotoOpen(false);
   };
-  const openPhotoSheet = () => {
+  const openPhotoSheet = (product?: PhotoProductId, products?: PhotoProductId[]) => {
+    setPhotoChoice({ product, products });
     if (!isAuthenticated) {
       setAuthMode('signin');
       setAuthOpen(true);
@@ -320,6 +330,22 @@ function OrderPageContent() {
     receipts.current.delete(id);
   };
 
+  // ── Step 1: choosing a service ────────────────────────────────────
+  const chooseService = (id: ProductId) => {
+    setService((s) => selectService(s, id));
+    // Finishing (binding, lamination, plastic file) also applies to documents already added
+    if (getProduct(id)?.category === 'finishing') setFiles((prev) => prev.map((f) => applyServiceToFile(f, id)));
+  };
+  const showShopPicker = () => {
+    setShopFromLink('off');
+    requestAnimationFrame(() => document.getElementById('shop-step')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
+  const openShopCode = (code: string) => {
+    setShopFromLink('loading');
+    setShopRequest((r) => ({ code, n: (r?.n ?? 0) + 1 }));
+    router.push(`/order?shop=${encodeURIComponent(code)}`, { scroll: false });
+  };
+
   useEffect(() => () => {
     uploadAbortControllers.current.forEach((c) => c.abort());
     uploadAbortControllers.current.clear();
@@ -329,15 +355,16 @@ function OrderPageContent() {
 
   // ── Arriving from a shop's QR link ──────────────────────────────────
   useEffect(() => {
-    if (!shopCode) return;
+    if (!shopRequest) return;
     let stale = false;
-    fetch(`/api/shops/${encodeURIComponent(shopCode)}`)
+    fetch(`/api/shops/${encodeURIComponent(shopRequest.code)}`)
       .then((r) => r.json())
       .then((data) => {
         if (stale) return;
         if (!data?.success) throw new Error(data?.error);
         const s = data.shop;
-        setShop({ id: s.partnerId, shopId: s.id, name: s.name, address: [s.address?.street, s.address?.city].filter(Boolean).join(', ') || undefined });
+        setShop({ id: s.partnerId, shopId: s.id, code: s.code, name: s.name, address: [s.address?.street, s.address?.city].filter(Boolean).join(', ') || undefined });
+        if (Array.isArray(data.products)) setShopSeed({ code: s.code, products: data.products });
         setShopFromLink('pinned');
       })
       .catch(() => {
@@ -348,7 +375,7 @@ function OrderPageContent() {
     return () => {
       stale = true;
     };
-  }, [shopCode]);
+  }, [shopRequest]);
 
   // ── Arriving from elsewhere: Google sign-in, cart, a template ───────
   useEffect(() => {
@@ -634,10 +661,28 @@ function OrderPageContent() {
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="space-y-6 min-w-0">
-          {/* 1. Documents */}
+          {/* 1. Service */}
+          {editingCartId ? null : (
+            <ServiceStep
+              shop={shop}
+              shopLoading={shopFromLink === 'loading'}
+              shopProductsSeed={shopSeed}
+              selectedId={service.selectedId}
+              onSelect={chooseService}
+              onChooseFiles={() => fileInput.current?.click()}
+              onChoosePhotos={(product, offered) => openPhotoSheet(product, offered)}
+              onChooseShop={showShopPicker}
+              onShopCode={openShopCode}
+              hasFiles={files.length > 0}
+              busy={counting}
+              stepBadge={step(1, Boolean(service.selectedId))}
+            />
+          )}
+
+          {/* 2. Documents */}
           <Card>
             <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-              {step(1, files.length > 0 && files.every((f) => !fileProblem(f)))}
+              {step(editingCartId ? 1 : 2, files.length > 0 && files.every((f) => !fileProblem(f)))}
               <div className="flex-1">
                 <CardTitle>Documents</CardTitle>
                 <CardDescription>Each document has its own print options.</CardDescription>
@@ -658,19 +703,14 @@ function OrderPageContent() {
                   }}
                 />
               ))}
-              {editingCartId ? null : (
-                <div className="flex justify-end">
-                  <Button variant="outline" size="sm" onClick={openPhotoSheet}><Images />Passport & photo prints</Button>
-                </div>
-              )}
               {editingCartId ? null : files.length ? (
                 <div className="flex flex-wrap items-center gap-3">
-                  <FileDropzone compact onFiles={(l) => addFiles(l)} busy={counting} />
+                  <FileDropzone compact inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
                   {counting ? <span className="text-sm text-muted-foreground">Counting pages…</span> : null}
                 </div>
               ) : (
                 <>
-                  <FileDropzone onFiles={(l) => addFiles(l)} busy={counting} />
+                  <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
                   <p className="text-center text-sm text-muted-foreground">
                     Need a resume or form? <Link href="/templates" className="font-medium text-primary hover:underline">Fill in a template</Link>, then print it here.
                   </p>
@@ -679,11 +719,11 @@ function OrderPageContent() {
             </CardContent>
           </Card>
 
-          {/* 2. Shop */}
+          {/* 3. Shop */}
           {!editingCartId && (
-            <Card className="overflow-hidden">
+            <Card id="shop-step" className="scroll-mt-24 overflow-hidden">
               <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-                {step(2, Boolean(shop))}
+                {step(3, Boolean(shop))}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <CardTitle>Print shop & pickup location</CardTitle>
@@ -752,11 +792,11 @@ function OrderPageContent() {
             </Card>
           )}
 
-          {/* 3. Pickup or delivery (only shown when picking up at main shop or ordering home delivery) */}
+          {/* 4. Pickup or delivery (only shown when picking up at main shop or ordering home delivery) */}
           {shop && !shop.deliveryPoint && !editingCartId ? (
             <Card>
               <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-                {step(3, delivery.type === 'pickup' || deliveryCharge !== null)}
+                {step(4, delivery.type === 'pickup' || deliveryCharge !== null)}
                 <div className="flex-1 min-w-0">
                   <CardTitle>Pickup or delivery</CardTitle>
                   <CardDescription>From {shop.name}</CardDescription>
@@ -781,11 +821,11 @@ function OrderPageContent() {
             </Card>
           ) : null}
 
-          {/* 4 (or 3 for pickup point): Apple-style Day & Time-Slot Scheduler */}
+          {/* 5 (or 4 for pickup point): Apple-style Day & Time-Slot Scheduler */}
           {shop && delivery.type === 'pickup' && !editingCartId ? (
             <Card>
               <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-                {step(shop.deliveryPoint ? 3 : 4, Boolean(scheduledSlot))}
+                {step(shop.deliveryPoint ? 4 : 5, Boolean(scheduledSlot))}
                 <div className="flex-1 min-w-0">
                   <CardTitle>Schedule pickup</CardTitle>
                   <CardDescription>
@@ -1039,7 +1079,7 @@ function OrderPageContent() {
             <DialogTitle>Passport & photo prints</DialogTitle>
             <DialogDescription>Crop your photo and we lay it out on A4 at the exact size, ready to cut.</DialogDescription>
           </DialogHeader>
-          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} />}
+          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} initialProduct={photoChoice.product} products={photoChoice.products} />}
         </DialogContent>
       </Dialog>
       <InlinePhoneModal isOpen={phoneOpen} onClose={() => setPhoneOpen(false)} onPhoneSaved={(phone) => setCustomer((c) => ({ ...c, phone }))} />

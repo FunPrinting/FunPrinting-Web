@@ -25,6 +25,8 @@ export interface ShopChoice {
   id: string;
   /** The partner's shop that prints the order (checkout delivery.shopId); unset for delivery points. */
   shopId?: string;
+  /** That shop's QR code (/s/<code>), when known: its own services and prices. */
+  code?: string;
   name: string;
   deliveryPoint?: string;
   delivery?: ShopDeliverySummary;
@@ -72,6 +74,8 @@ export interface PickupLocationItem {
   type: 'shop' | 'point';
   partnerId: string;
   shopId?: string;
+  /** The shop's code (shops only). */
+  code?: string;
   /** Which map marker group this location belongs to (a shop; points go with the partner's first shop). */
   mapId: string;
   /** The partner has more than one shop. */
@@ -101,6 +105,7 @@ const sameLocation = (loc: PickupLocationItem, value?: ShopChoice) =>
 const toChoice = (loc: PickupLocationItem): ShopChoice => ({
   id: loc.partnerId,
   shopId: loc.shopId,
+  code: loc.code,
   name: loc.type === 'shop' ? loc.name : loc.partnerName,
   deliveryPoint: loc.deliveryPoint,
   delivery: loc.delivery,
@@ -202,6 +207,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
             type: 'shop',
             partnerId: s._id,
             shopId: shop.shopId,
+            code: shop.code,
             mapId: shop.shopId,
             multiShop,
             partnerName: s.businessName,
