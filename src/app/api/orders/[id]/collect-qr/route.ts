@@ -2,6 +2,7 @@ import { NextRequest, NextResponse, after } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import { requireUser } from '@/lib/authz';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
+import { postChatOrderStatusSafe } from '@/lib/chatOrder/service';
 import { syncJobFromOrderStatus } from '@/lib/jobs/service';
 import { isOrderOwner } from '@/lib/orderOwner';
 import Order from '@/models/Order';
@@ -102,6 +103,7 @@ export async function POST(
 
     after(async () => {
       await syncJobFromOrderStatus(updated.orderId, 'completed', `customer:${user.email}`).catch(() => undefined);
+      await postChatOrderStatusSafe(updated.orderId, 'completed');
       try {
         const conv = await ensureOrderConversation({ orderId: updated.orderId });
         await appendChatMessage({

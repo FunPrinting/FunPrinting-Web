@@ -65,10 +65,15 @@ export async function syncOrderFromJob(orderId: string, jobStatus: JobStatus, ex
   const allowedFrom = Object.entries(STATUS_RANK)
     .filter(([, rank]) => rank < STATUS_RANK[target.status])
     .map(([s]) => s);
-  await Order.updateOne(
+  const res = await Order.updateOne(
     { orderId, status: { $in: allowedFrom } },
     { $set: { status: target.status, orderStatus: target.orderStatus, ...(jobStatus === 'printed' ? { printedAt: new Date() } : {}), ...extra } }
   );
+  // Orders placed in a chat get the update in that thread (each status once; never throws)
+  if (res.modifiedCount && target.status !== 'paid') {
+    const { postChatOrderStatusSafe } = await import('@/lib/chatOrder/service');
+    await postChatOrderStatusSafe(orderId, target.status);
+  }
 }
 
 // ---------------------------------------------------------------------------

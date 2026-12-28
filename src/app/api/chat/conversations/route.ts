@@ -6,6 +6,7 @@ import Order from '@/models/Order';
 import { canAccessOrder, isAdminSession, getSessionUser } from '@/lib/authz';
 import { ChatShopUnavailableError, ensureOrderConversation, ensureShopConversation, resolveChatActor, shopConversationKey } from '@/lib/chat/service';
 import { CHAT_LIMITS, checkChatLimits } from '@/lib/chat/limits';
+import { draftSummaries } from '@/lib/chatOrder/service';
 
 const createConvSchema = z.object({
   orderId: z.string().trim().min(3).max(64).optional(),
@@ -63,16 +64,30 @@ export async function GET(req: NextRequest) {
             }
           : c;
       });
+      const drafts = await draftSummaries(conversations.map((c) => String(c.conversationId)));
+      const withDrafts = enriched.map((c) => {
+        const d = drafts.get(String(c.conversationId));
+        return d ? { ...c, draftSummary: d } : c;
+      });
       const unreadTotal = conversations.reduce((sum, c) => sum + (c.unreadPartner || 0), 0);
-      return NextResponse.json({ success: true, role: 'partner', conversations: enriched, unreadTotal });
+      return NextResponse.json({ success: true, role: 'partner', conversations: withDrafts, unreadTotal });
     }
 
     const conversations = await Conversation.find({ customerEmail: actor.email })
       .sort({ lastMessageAt: -1 })
       .limit(100)
       .lean();
+    const drafts = await draftSummaries(conversations.map((c) => String(c.conversationId)));
     const unreadTotal = conversations.reduce((sum, c) => sum + (c.unreadCustomer || 0), 0);
-    return NextResponse.json({ success: true, role: 'customer', conversations, unreadTotal });
+    return NextResponse.json({
+      success: true,
+      role: 'customer',
+      conversations: conversations.map((c) => {
+        const d = drafts.get(String(c.conversationId));
+        return d ? { ...c, draftSummary: d } : c;
+      }),
+      unreadTotal,
+    });
   } catch (error) {
     console.error('Error listing conversations:', error);
     return NextResponse.json({ success: false, error: 'Failed to load conversations' }, { status: 500 });

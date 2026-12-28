@@ -7,6 +7,7 @@ import Order from '@/models/Order';
 import Partner from '@/models/Partner';
 import { appendChatMessage, resolveChatActor } from '@/lib/chat/service';
 import { maybeHandleAiAutoReply } from '@/lib/chat/aiResponder';
+import { draftView, latestDraft, syncDraftPayment } from '@/lib/chatOrder/service';
 import { CHAT_LIMITS, checkChatLimits } from '@/lib/chat/limits';
 import { clampPage, cursorFilter, INITIAL_PAGE, MAX_PAGE, parseCursor } from '@/lib/chat/cursor';
 
@@ -75,6 +76,17 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       hasOlder = rows.length > limit;
       messages = rows.slice(0, limit).reverse();
     }
+    // Chat orders (/chat): the current draft, sent again only when it changed
+    let draft: unknown;
+    let current = await latestDraft(id);
+    if (current && auth.actor.role === 'customer') {
+      const synced = await syncDraftPayment(auth.conv, current).catch(() => null);
+      if (synced) current = synced.draft;
+    }
+    if (current && String(current.version) !== sp.get('draftVersion')) {
+      draft = await draftView(current, auth.actor.role);
+    }
+
     if (!peek) {
       const clearField = auth.actor.role === 'partner' ? { unreadPartner: 0 } : { unreadCustomer: 0 };
       await Conversation.updateOne({ conversationId: id }, { $set: clearField });
@@ -86,6 +98,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       order,
       messages,
       hasOlder,
+      ...(draft ? { draft } : {}),
+      hasDraft: Boolean(current),
     });
   } catch (error) {
     console.error('Error fetching messages:', error);

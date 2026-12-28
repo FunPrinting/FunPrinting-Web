@@ -4,6 +4,7 @@ import { checkPartnerTarget, checkPartnerTransition, MAX_HANDOVER_ATTEMPTS } fro
 import { forPartner } from '@/lib/partnerOrderView';
 import { timingSafeEqual } from 'node:crypto';
 import { syncJobFromOrderStatus } from '@/lib/jobs/service';
+import { postChatOrderStatusSafe } from '@/lib/chatOrder/service';
 import { withRequestLogger } from '@/lib/logger';
 import Order from '@/models/Order';
 
@@ -141,9 +142,11 @@ export async function PATCH(
     log.info({ orderId, partnerId: partnerIdStr, from: order.status, to: status }, 'partner order status updated');
     // Keep the print job in step; reaching "printed" also releases the held partner share
     const label = `partner:${partnerIdStr}`;
-    after(() =>
-      syncJobFromOrderStatus(orderId, status, label).catch((err) => log.error({ err, orderId }, 'job sync failed'))
-    );
+    after(async () => {
+      await syncJobFromOrderStatus(orderId, status, label).catch((err) => log.error({ err, orderId }, 'job sync failed'));
+      // Orders placed in a chat (/chat) get "Ready for pickup", "Collected"… in that thread
+      await postChatOrderStatusSafe(orderId, status);
+    });
     return NextResponse.json({ success: true, order: forPartner(updated) });
   } catch (error) {
     log.error({ err: error }, 'partner order status update failed');
