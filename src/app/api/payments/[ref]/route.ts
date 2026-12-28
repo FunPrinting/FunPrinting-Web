@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse, after } from 'next/server';
-import { getSessionUser, isAdminSession } from '@/lib/authz';
+import { requireUser, isAdminSession } from '@/lib/authz';
 import { withRequestLogger } from '@/lib/logger';
 import connectDB from '@/lib/mongodb';
 import Payment, { type IPayment } from '@/models/Payment';
@@ -19,8 +19,8 @@ const lastSync = new Map<string, number>();
  * status page updates even if the webhook is delayed.
  */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ ref: string }> }) {
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return user;
   const { ref } = await params;
   if (!/^[A-Za-z0-9_-]{4,40}$/.test(ref)) return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
   const log = withRequestLogger(request, { referenceId: ref });

@@ -42,7 +42,7 @@ function storageConfigured(): boolean {
  * `receipt`. Checkout requires the receipt; page counts from the browser are ignored.
  */
 export async function POST(request: NextRequest) {
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   const log = withRequestLogger(request);
 

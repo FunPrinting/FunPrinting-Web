@@ -21,11 +21,15 @@ export type TemplateAccess =
  * (`paymentRef`), counts one generation against it, and returns the form data
  * stored at checkout, so a purchase can't be reused for different content.
  * Returns a 401/402 response when access is denied.
+ *
+ * `user`: the caller resolved by requireUser (web session or customer app token). When
+ * omitted, the NextAuth session is read.
  */
 export async function checkTemplateAccess(
   templateId: unknown,
   formData: unknown,
-  paymentRef: unknown
+  paymentRef: unknown,
+  user?: { email?: string | null } | null
 ): Promise<TemplateAccess | NextResponse> {
   const data = formData && typeof formData === 'object' && !Array.isArray(formData) ? (formData as Record<string, unknown>) : {};
   if (typeof templateId !== 'string' || !templateId) return { paid: false, formData: data };
@@ -34,8 +38,7 @@ export async function checkTemplateAccess(
   const meta = await DynamicTemplate.findOne({ id: templateId }).select('isPaid price').lean<{ isPaid?: boolean; price?: number } | null>();
   if (!meta?.isPaid || !(meta.price && meta.price > 0)) return { paid: false, formData: data };
 
-  const session = await getServerSession(authOptions);
-  const email = session?.user?.email?.toLowerCase();
+  const email = (user !== undefined ? user?.email : (await getServerSession(authOptions))?.user?.email)?.toLowerCase();
   if (!email) {
     return NextResponse.json({ success: false, error: 'Please sign in to use this template.', code: 'auth_required' }, { status: 401 });
   }

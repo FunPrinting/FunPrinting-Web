@@ -22,7 +22,7 @@ function contentDisposition(kind: 'inline' | 'attachment', name: string) {
  * - Admins: any file, but still only from our storage.
  */
 export async function GET(request: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser(request);
   if (auth instanceof NextResponse) return auth;
 
   const { searchParams } = new URL(request.url);

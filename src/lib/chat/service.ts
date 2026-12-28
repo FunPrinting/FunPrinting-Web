@@ -6,7 +6,7 @@ import Conversation, { type IConversation } from '@/models/Conversation';
 import ChatMessage, { type ChatSenderType, type IChatMessage } from '@/models/ChatMessage';
 import Order from '@/models/Order';
 import Partner from '@/models/Partner';
-import { getSessionUser, resolvePartnerRequest } from '@/lib/authz';
+import { hasCustomerBearer, requireUser, resolvePartnerRequest } from '@/lib/authz';
 import { notifyPartnerChat } from '@/lib/wssClient';
 
 export type ChatActor =
@@ -16,13 +16,14 @@ export type ChatActor =
 /**
  * Resolves whether the HTTP request acts as a partner or customer.
  * Explicit `?role=partner` or an `Authorization: Bearer` partner token uses partner mode;
- * otherwise resolves the signed-in customer session.
+ * otherwise the customer: web session or customer app bearer token (typ customer_access).
  */
 export async function resolveChatActor(
   request: Request,
   explicitRole?: string | null
 ): Promise<ChatActor | { error: string; status: number }> {
-  if (request.headers.get('authorization') || explicitRole === 'partner') {
+  const customerApp = explicitRole !== 'partner' && hasCustomerBearer(request);
+  if (!customerApp && (request.headers.get('authorization') || explicitRole === 'partner')) {
     const resolved = await resolvePartnerRequest(request);
     if (resolved instanceof NextResponse) {
       return { error: 'Partner authentication required', status: resolved.status || 401 };
@@ -35,8 +36,8 @@ export async function resolveChatActor(
     };
   }
 
-  const user = await getSessionUser();
-  if (!user) return { error: 'Authentication required', status: 401 };
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return { error: user.status === 500 ? 'Server misconfiguration' : 'Authentication required', status: user.status || 401 };
   return {
     role: 'customer',
     email: user.email.toLowerCase(),

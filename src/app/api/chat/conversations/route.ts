@@ -3,7 +3,7 @@ import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import Conversation from '@/models/Conversation';
 import Order from '@/models/Order';
-import { canAccessOrder, isAdminSession, getSessionUser } from '@/lib/authz';
+import { canAccessOrder, isAdminSession, getCustomerUser } from '@/lib/authz';
 import { ensureOrderConversation, ensureShopConversation, resolveChatActor } from '@/lib/chat/service';
 
 const createConvSchema = z.object({
@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ success: false, error: 'Order does not belong to your shop' }, { status: 403 });
         }
       } else {
-        const sessionUser = await getSessionUser();
+        const sessionUser = await getCustomerUser(req);
         if (!canAccessOrder(sessionUser, order) && !isAdminSession(sessionUser)) {
           return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
         }

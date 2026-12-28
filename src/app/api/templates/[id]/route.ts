@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
+import { getCustomerUser } from '@/lib/authz';
 import { getCurrentUser, canViewTemplate, canEditTemplate, canDeleteTemplate, isAdminUser } from '@/lib/templateAuth';
 import { generateFormSchema } from '@/lib/docxProcessor';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
@@ -13,7 +14,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const session = await getCurrentUser();
+    const session = await getCustomerUser(request); // web session or customer app token
     
     // Get user ID from database
     let userId: string | null = null;

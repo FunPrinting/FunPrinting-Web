@@ -3,7 +3,8 @@ import { NextResponse } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
   connectDB: vi.fn(async () => undefined),
-  getSessionUser: vi.fn(),
+  requireUser: vi.fn(),
+  hasCustomerBearer: vi.fn((req: Request) => /customer/.test(req.headers.get('authorization') || '')),
   resolvePartnerRequest: vi.fn(),
   notifyPartnerChat: vi.fn(async () => ({ ok: true, delivered: 1 })),
   chatMessageCreate: vi.fn(),
@@ -16,7 +17,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/mongodb', () => ({ default: mocks.connectDB }));
 vi.mock('@/lib/authz', () => ({
-  getSessionUser: mocks.getSessionUser,
+  requireUser: mocks.requireUser,
+  hasCustomerBearer: mocks.hasCustomerBearer,
   resolvePartnerRequest: mocks.resolvePartnerRequest,
 }));
 vi.mock('@/lib/wssClient', () => ({ notifyPartnerChat: mocks.notifyPartnerChat }));
@@ -67,19 +69,26 @@ describe('chat/service resolveChatActor', () => {
   });
 
   it('resolves customer session by default and 401 when signed out', async () => {
-    mocks.getSessionUser.mockResolvedValueOnce(null);
+    mocks.requireUser.mockResolvedValueOnce(NextResponse.json({ error: 'Authentication required' }, { status: 401 }));
     expect(await resolveChatActor(new Request('http://localhost/api/chat'))).toEqual({
       error: 'Authentication required',
       status: 401,
     });
 
-    mocks.getSessionUser.mockResolvedValueOnce({ id: 'u1', email: 'Student@Example.com', name: 'Asha' });
+    mocks.requireUser.mockResolvedValueOnce({ id: 'u1', email: 'Student@Example.com', name: 'Asha' });
     expect(await resolveChatActor(new Request('http://localhost/api/chat'))).toEqual({
       role: 'customer',
       email: 'student@example.com',
       name: 'Asha',
       userId: 'u1',
     });
+  });
+  it('a customer app bearer token resolves the customer, not the partner', async () => {
+    mocks.requireUser.mockResolvedValueOnce({ id: 'u1', email: 'asha@example.com', name: 'Asha', authMethod: 'customer_app' });
+    const req = new Request('http://localhost/api/chat', { headers: { authorization: 'Bearer customer-token' } });
+    expect(await resolveChatActor(req)).toMatchObject({ role: 'customer', email: 'asha@example.com' });
+    expect(mocks.requireUser).toHaveBeenCalledWith(req);
+    expect(mocks.resolvePartnerRequest).not.toHaveBeenCalled();
   });
 });
 
