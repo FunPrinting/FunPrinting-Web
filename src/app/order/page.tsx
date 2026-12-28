@@ -853,7 +853,7 @@ function OrderPageContent() {
                             <span>Cash on Pickup</span>
                           </div>
                           <span className="mt-0.5 block text-[10px] text-muted-foreground">
-                            {codInfo?.eligible ? (codInfo.cashFee > 0 ? `+${rupees(codInfo.cashFee)} cash fee` : 'Chat confirm + QR') : 'Unavailable'}
+                            {codInfo?.eligible ? (codInfo.cashFee > 0 ? `+${rupees(codInfo.cashFee)} cash fee` : 'Approved in chat') : 'Unavailable'}
                           </span>
                         </button>
                       </div>
@@ -861,7 +861,7 @@ function OrderPageContent() {
                         <p className="text-[11px] text-muted-foreground">{codInfo.reason}</p>
                       ) : usingCod ? (
                         <p className="text-[11px] text-muted-foreground">
-                          Shop approves in chat before printing. Scan summary QR &amp; pay cash when collecting.
+                          Shop approves in chat before printing. Pay cash at the counter when collecting; the shop confirms it.
                         </p>
                       ) : null}
                     </div>
@@ -906,7 +906,7 @@ function OrderPageContent() {
 
               <p className="text-xs text-muted-foreground">
                 {usingCod
-                  ? 'Cash on Pickup: confirm your order in chat with the shop, then pay cash & scan the pickup QR on collection.'
+                  ? 'Cash on Pickup: confirm your order in chat with the shop, then pay cash at the counter when you collect. The shop confirms your payment.'
                   : 'The price is confirmed before you pay. Online payments are processed by Razorpay; the shop is paid when your order is printed.'}
               </p>
             </CardContent>

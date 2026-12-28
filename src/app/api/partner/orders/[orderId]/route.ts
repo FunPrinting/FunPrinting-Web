@@ -101,7 +101,7 @@ export async function PATCH(
 
     if (check.needsCashConfirmation && body?.cashCollected !== true) {
       return NextResponse.json(
-        { success: false, error: 'Confirm cash payment received (or ask the customer to scan the pickup QR slip)', code: 'cod_cash_required' },
+        { success: false, error: 'Confirm that you received the cash payment (send cashCollected: true)', code: 'cod_cash_required' },
         { status: 400 }
       );
     }

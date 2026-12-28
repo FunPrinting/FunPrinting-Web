@@ -3,12 +3,16 @@ import connectDB from '@/lib/mongodb';
 import { requireUser } from '@/lib/authz';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { syncJobFromOrderStatus } from '@/lib/jobs/service';
+import { isOrderOwner } from '@/lib/orderOwner';
 import Order from '@/models/Order';
 
 /**
  * POST /api/orders/[id]/collect-qr
- * Verified-owner pickup handover confirmation (triggered after scanning the Order Summary QR).
- * Only the signed-in customer who owns the order may mark it collected (and settle COD cash).
+ * Pickup handover confirmation by the signed-in customer who placed the order
+ * (opened from the Order Summary QR). It only confirms pickup of an order that is
+ * already paid and never records a payment. Unsettled Cash on Pickup orders are
+ * settled by the shop (partner COD `mark_collected`, or the partner status route
+ * with `cashCollected: true`), so this returns 409 for them.
  */
 export async function POST(
   _request: NextRequest,
@@ -27,8 +31,7 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Order not found' }, { status: 404 });
     }
 
-    const ownerEmail = String(order.customerInfo?.email || '').toLowerCase();
-    if (!ownerEmail || ownerEmail !== user.email.toLowerCase()) {
+    if (!isOrderOwner(user, order)) {
       return NextResponse.json(
         { success: false, error: 'Sign in with the customer account that placed this order to confirm pickup.' },
         { status: 403 }
@@ -56,13 +59,26 @@ export async function POST(
       );
     }
 
-    const now = new Date();
-    const isCod = order.paymentMethod === 'cod';
-    const settleCash = isCod && order.paymentStatus !== 'completed';
-    const collectedTotal = order.pricing?.total ?? order.amount;
+    if (order.paymentStatus !== 'completed') {
+      const isCod = order.paymentMethod === 'cod';
+      const total = Number(order.pricing?.total ?? order.amount ?? 0).toLocaleString('en-IN');
+      return NextResponse.json(
+        {
+          success: false,
+          code: isCod ? 'cod_cash_unconfirmed' : 'not_paid',
+          error: isCod
+            ? `The shop must confirm your cash payment first. Pay ₹${total} at the counter and the shop will confirm it.`
+            : 'This order is not paid yet.',
+        },
+        { status: 409 }
+      );
+    }
 
+    const now = new Date();
+
+    // paymentStatus is in the filter so a concurrent refund is not overwritten by a completion
     const updated = await Order.findOneAndUpdate(
-      { _id: order._id, status: { $in: ['printed', 'ready_for_pickup'] } },
+      { _id: order._id, status: { $in: ['printed', 'ready_for_pickup'] }, paymentStatus: 'completed' },
       {
         $set: {
           status: 'completed',
@@ -71,15 +87,6 @@ export async function POST(
           deliveryVerifiedBy: user.email.toLowerCase(),
           'cod.qrVerifiedAt': now,
           'cod.qrVerifiedByEmail': user.email.toLowerCase(),
-          ...(settleCash
-            ? {
-                paymentStatus: 'completed',
-                amountPaid: collectedTotal,
-                paidAt: now,
-                'cod.cashCollectedAt': now,
-                'cod.cashCollectedBy': 'customer_qr_verified',
-              }
-            : {}),
         },
       },
       { returnDocument: 'after' }
@@ -102,9 +109,7 @@ export async function POST(
           senderType: 'system',
           senderId: user.email,
           senderName: updated.customerInfo?.name || 'Customer',
-          body: settleCash
-            ? `✅ Verified owner scanned pickup QR — Cash of ₹${collectedTotal} settled & order #${updated.orderId} marked Collected.`
-            : `✅ Verified owner scanned pickup QR — order #${updated.orderId} marked Collected.`,
+          body: `✅ Customer confirmed pickup — order #${updated.orderId} marked Collected.`,
           metadata: { kind: 'qr_collected', orderId: updated.orderId },
         });
       } catch {

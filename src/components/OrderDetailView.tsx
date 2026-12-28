@@ -277,7 +277,11 @@ export function OrderDetailView({
   const hasFiles = files.length > 0;
   const isCod = order.paymentMethod === 'cod';
   const cashDue = isCod && order.paymentStatus !== 'completed';
-  const canConfirmQrPickup = !admin && delivery?.type === 'pickup' && ['printed', 'ready_for_pickup'].includes(order.status);
+  const cashDueLabel = `₹${Number(order.pricing?.total ?? order.amount ?? 0).toLocaleString('en-IN')}`;
+  const readyAtCounter = !admin && delivery?.type === 'pickup' && ['printed', 'ready_for_pickup'].includes(order.status);
+  // Customers can only confirm pickup of a paid order; COD cash is confirmed by the shop
+  const canConfirmQrPickup = readyAtCounter && order.paymentStatus === 'completed';
+  const awaitingShopCashConfirm = readyAtCounter && cashDue;
 
   const confirmQrPickup = async () => {
     if (collectingQr) return;
@@ -289,7 +293,7 @@ export function OrderDetailView({
         throw new Error(data.error || 'Could not confirm pickup');
       }
       if (data.order) onOrderUpdated?.(data.order);
-      toast.success(cashDue ? 'Cash payment verified & order marked Collected!' : 'Order marked Collected!');
+      toast.success('Order marked Collected!');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Pickup verification failed');
     } finally {
@@ -305,23 +309,29 @@ export function OrderDetailView({
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-base">
                 <QrCode className="size-4 text-primary" aria-hidden />
-                {isCod ? 'Cash & QR Pickup Verification' : 'Confirm Order Pickup (QR)'}
+                Confirm Order Pickup
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
               <p className="text-muted-foreground">
-                {cashDue
-                  ? `Pay ₹${Number(order.pricing?.total ?? order.amount ?? 0).toLocaleString('en-IN')} in cash at the counter/pickup point, then tap below as the verified order owner to mark this order Collected.`
-                  : 'Verified order owner handover: tap below once you receive your prints to mark the order Collected.'}
+                Tap below once you have your prints to mark the order Collected.
               </p>
               <Button className="w-full" onClick={confirmQrPickup} disabled={collectingQr}>
                 {collectingQr ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
-                {cashDue
-                  ? `Confirm Cash Paid (₹${Number(order.pricing?.total ?? order.amount ?? 0).toLocaleString('en-IN')}) & Collect`
-                  : 'Mark Order Collected'}
+                Mark Order Collected
               </Button>
             </CardContent>
           </Card>
+        ) : null}
+
+        {awaitingShopCashConfirm ? (
+          <Alert className={cn('border-warning/40 bg-warning/10', scanQr && 'ring-2 ring-primary')}>
+            <Banknote className="text-warning" />
+            <AlertTitle>Pay {cashDueLabel} cash at the counter</AlertTitle>
+            <AlertDescription>
+              Pay {cashDueLabel} cash at the counter; the shop will confirm your payment and mark the order Collected.
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {!admin && isCod && order.status === 'pending_cod_approval' ? (
@@ -342,7 +352,7 @@ export function OrderDetailView({
                 <StatusBadge status={order.status} />
                 {isCod ? (
                   <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium', cashDue ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success')}>
-                    {cashDue ? `COD · Cash due ₹${Number(order.pricing?.total ?? order.amount ?? 0).toLocaleString('en-IN')}` : 'COD · Cash paid'}
+                    {cashDue ? `COD · Cash due ${cashDueLabel}` : 'COD · Cash paid'}
                   </span>
                 ) : (
                   <>

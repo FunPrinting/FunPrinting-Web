@@ -12,6 +12,7 @@ import { PartnerCodCard } from '@/components/partner/PartnerCodCard';
 import { PartnerScheduleCard } from '@/components/partner/PartnerScheduleCard';
 import type { ScheduleSlotTemplate } from '@/lib/scheduling';
 import { statusInfo } from '@/lib/orderStatus';
+import { isCodNoShowAllowed } from '@/lib/cod';
 import { fulfilmentOf, nextPartnerStatuses, PARTNER_STATUS_LABEL } from '@/lib/partnerOrderTransitions';
 import { orderPartnerShare } from '@/lib/payments/money';
 import { PARTNER_APP_RELEASES } from '@/lib/partnerApps';
@@ -197,7 +198,7 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
       setHandover(order);
       return;
     }
-    // Unpaid COD pickup: confirm cash collected (or remind customer to scan QR)
+    // Unpaid COD pickup: the shop must confirm the cash was received
     if (status === 'completed' && order.paymentMethod === 'cod' && order.paymentStatus !== 'completed' && !cashCollected) {
       setCashConfirm(order);
       return;
@@ -368,7 +369,7 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
                               <SelectContent>{next.map((s) => <SelectItem key={s} value={s}>{PARTNER_STATUS_LABEL[s] || s}</SelectItem>)}</SelectContent>
                             </Select>
                           ) : <span className="text-xs text-muted-foreground">—</span>}
-                          {o.paymentMethod === 'cod' && o.paymentStatus !== 'completed' && !['cancelled', 'completed', 'pending_cod_approval'].includes(o.status) ? (
+                          {isCodNoShowAllowed(o) ? (
                             <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setNoShowTarget(o)} disabled={busy === o.orderId} title="Mark customer no-show & block future COD">
                               <UserX className="size-3.5" />No-show
                             </Button>
@@ -428,7 +429,7 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
           <DialogHeader>
             <DialogTitle>Confirm cash payment for #{cashConfirm?.orderId}</DialogTitle>
             <DialogDescription>
-              Ask the customer to scan the QR code on the Order Summary slip to auto-complete pickup, or confirm below that you received {rupees(cashConfirm?.amount || 0)} in cash.
+              Take {rupees(cashConfirm?.amount || 0)} in cash from the customer, then confirm below. The order is only marked paid and collected once you confirm.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
