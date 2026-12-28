@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { Banknote, CalendarClock, CheckCircle2, FileText, Loader2, Lock, MapPin, ShoppingCart, Store, Truck } from 'lucide-react';
+import { Banknote, CalendarClock, CheckCircle2, FileText, Images, Loader2, Lock, MapPin, ShoppingCart, Store, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
@@ -14,6 +14,8 @@ import { SchedulePicker } from '@/components/order/SchedulePicker';
 import type { ScheduledSlotSelection } from '@/lib/scheduling';
 import { FileCard } from '@/components/order/FileCard';
 import { FileDropzone } from '@/components/order/FileDropzone';
+import { PhotoSheetBuilder, type PhotoSheetReady } from '@/components/photo/PhotoSheetBuilder';
+import { isPhotoProductId } from '@/lib/photo/layout';
 import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
 import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
@@ -274,7 +276,29 @@ function OrderPageContent() {
     }
   }, [isAuthenticated, uploadSingleFile]);
 
-  const updateFile = (id: string, patch: Partial<PrintOptions>) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+  // Photo sheets are a finished PDF: only the number of sheets (copies) can change
+  const updateFile = (id: string, patch: Partial<PrintOptions>) =>
+    setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...(isPhotoProductId(f.product) ? (patch.copies !== undefined ? { copies: patch.copies } : {}) : patch) } : f)));
+
+  // ── Photo sheets (passport photos, ID card copies, mini prints) ─────
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const addPhotoSheet = (sheet: PhotoSheetReady) => {
+    if (filesRef.current.length >= MAX_FILES) return toast.error(`You can add up to ${MAX_FILES} documents per order.`);
+    // The card shows the server's preview; checkout uses the receipt of the generated PDF
+    const preview = dataUrlToFile(sheet.preview, sheet.fileName.replace(/\.pdf$/i, '.jpg'), 'image/jpeg');
+    const doc: OrderFile = { ...makeFile(preview, sheet.pages, sheet.options), uploadStatus: 'uploaded', uploadProgress: 100, receipt: sheet.receipt };
+    receipts.current.set(doc.id, sheet.receipt);
+    setFiles((prev) => [...prev, doc]);
+    setPhotoOpen(false);
+  };
+  const openPhotoSheet = () => {
+    if (!isAuthenticated) {
+      setAuthMode('signin');
+      setAuthOpen(true);
+      return;
+    }
+    setPhotoOpen(true);
+  };
 
   const removeFile = (id: string) => {
     const controller = uploadAbortControllers.current.get(id);
@@ -403,6 +427,7 @@ function OrderPageContent() {
   const addAllToCart = async () => {
     const bad = files.find((f) => fileProblem(f));
     if (bad) return toast.error(`${bad.file.name}: ${fileProblem(bad)}`);
+    if (files.some((f) => isPhotoProductId(f.product))) return toast.error('Photo sheets can’t be saved to the cart yet. Order them now instead.');
     setAddingToCart(true);
     try {
       for (const f of files) {
@@ -495,6 +520,8 @@ function OrderPageContent() {
             copies: f.copies,
             colorPages: f.color === 'mixed' ? colorPagesOf(f) : undefined,
             service: f.finishing,
+            product: f.product,
+            perSheet: f.perSheet,
           })),
           delivery: {
             ...delivery,
@@ -598,6 +625,11 @@ function OrderPageContent() {
                   }}
                 />
               ))}
+              {editingCartId ? null : (
+                <div className="flex justify-end">
+                  <Button variant="outline" size="sm" onClick={openPhotoSheet}><Images />Passport & photo prints</Button>
+                </div>
+              )}
               {editingCartId ? null : files.length ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <FileDropzone compact onFiles={(l) => addFiles(l)} busy={counting} />
@@ -953,6 +985,15 @@ function OrderPageContent() {
           if (!kept && files.length) toast('Your files are too large to keep during sign-in. Please add them again afterwards.');
         }}
       />
+      <Dialog open={photoOpen} onOpenChange={setPhotoOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Passport & photo prints</DialogTitle>
+            <DialogDescription>Crop your photo and we lay it out on A4 at the exact size, ready to cut.</DialogDescription>
+          </DialogHeader>
+          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} />}
+        </DialogContent>
+      </Dialog>
       <InlinePhoneModal isOpen={phoneOpen} onClose={() => setPhoneOpen(false)} onPhoneSaved={(phone) => setCustomer((c) => ({ ...c, phone }))} />
     </div>
   );
