@@ -59,6 +59,8 @@ export interface IPrintJob {
   paymentRef?: string;
   deliveryType: 'pickup' | 'delivery';
   partnerId?: string;
+  /** The partner's shop the order was placed at (src/models/Shop.ts); only devices of that shop print it. Absent on older jobs. */
+  shopId?: string;
   acceptanceMode?: 'auto' | 'manual';
   status: JobStatus;
   files: JobFile[];
@@ -148,6 +150,7 @@ const printJobSchema = new Schema<IPrintJob>(
     paymentRef: String,
     deliveryType: { type: String, enum: ['pickup', 'delivery'], required: true },
     partnerId: String,
+    shopId: String,
     acceptanceMode: { type: String, enum: ['auto', 'manual'] },
     status: { type: String, enum: JOB_STATUSES, required: true },
     files: { type: [fileSchema], default: [] },

@@ -479,3 +479,121 @@ export function isOptionAllowed(partner: CatalogPartner, f: CatalogFileOptions):
   if (f.plasticFile && !s.plasticFiles.enabled) return no('This shop does not offer plastic files');
   return { ok: true };
 }
+
+// --- Shops ---------------------------------------------------------------------
+//
+// A partner has one or more shops (src/models/Shop.ts). Prices are the partner's;
+// services are switched on per shop, within what the partner offers. Shop.services is
+// a partial servicesOffered: a missing section or field means "same as the partner".
+
+/** Shop.services: any part of servicesOffered. */
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends unknown[] ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K] };
+export type ShopServices = DeepPartial<ServicesOffered>;
+
+/** The shop fields the catalogue reads. */
+export interface CatalogShop {
+  services?: unknown;
+}
+
+const PAPER_RANK: Record<MaxPaperSize, number> = { letter: 0, a4: 1, legal: 1, a3: 2 };
+
+/**
+ * What a shop really offers: the partner's services (resolveServicesOffered) narrowed by
+ * the shop's own switches. A shop can never offer more than its partner: a flag is on
+ * only if it is on for both, and the paper and lamination sizes are the smaller one.
+ */
+export function effectiveShopServices(partner: CatalogPartner, shop: CatalogShop | null | undefined): ServicesOffered {
+  const p = resolveServicesOffered(partner.servicesOffered, partner.supportedPrinters);
+  const raw = shop && isObj(shop.services) ? shop.services : null;
+  if (!raw) return p;
+  const sec = (key: string): Obj => (isObj(raw[key]) ? (raw[key] as Obj) : {});
+  // A flag the shop does not mention follows the partner
+  const and = (partnerValue: boolean, shopValue: unknown) => partnerValue && (typeof shopValue === 'boolean' ? shopValue : true);
+  const pr = sec('printing');
+  const shopMax = pr.maxPaperSize;
+  const maxPaperSize: MaxPaperSize =
+    (shopMax === 'a3' || shopMax === 'a4' || shopMax === 'letter' || shopMax === 'legal') && PAPER_RANK[shopMax] < PAPER_RANK[p.printing.maxPaperSize]
+      ? shopMax
+      : p.printing.maxPaperSize;
+  const bi = sec('binding');
+  const types = isObj(bi.types) ? (bi.types as Obj) : {};
+  const la = sec('lamination');
+  const pc = sec('photocopying');
+  const ph = sec('photo');
+  const custom = Array.isArray(raw.customServices) ? (raw.customServices as Array<{ name?: unknown; enabled?: unknown }>) : [];
+  return {
+    printing: {
+      enabled: and(p.printing.enabled, pr.enabled),
+      maxPaperSize,
+      supportsColor: and(p.printing.supportsColor, pr.supportsColor),
+      supportsBlackAndWhite: and(p.printing.supportsBlackAndWhite, pr.supportsBlackAndWhite),
+      supportsDoubleSided: and(p.printing.supportsDoubleSided, pr.supportsDoubleSided),
+    },
+    binding: {
+      enabled: and(p.binding.enabled, bi.enabled),
+      types: {
+        spiral: and(p.binding.types.spiral, types.spiral),
+        perfect: and(p.binding.types.perfect, types.perfect),
+        staple: and(p.binding.types.staple, types.staple),
+      },
+    },
+    lamination: { enabled: and(p.lamination.enabled, la.enabled), maxSize: la.maxSize === 'a4' ? 'a4' : p.lamination.maxSize },
+    scanning: { enabled: and(p.scanning.enabled, sec('scanning').enabled) },
+    photocopying: { enabled: and(p.photocopying.enabled, pc.enabled), supportsColor: and(p.photocopying.supportsColor, pc.supportsColor) },
+    plasticFiles: { enabled: and(p.plasticFiles.enabled, sec('plasticFiles').enabled) },
+    delivery: { enabled: and(p.delivery.enabled, sec('delivery').enabled) },
+    photo: { passport: and(p.photo.passport, ph.passport), idCard: and(p.photo.idCard, ph.idCard), miniPrints: and(p.photo.miniPrints, ph.miniPrints) },
+    customServices: p.customServices.map((c) => ({ ...c, enabled: and(Boolean(c.enabled), custom.find((s) => s?.name === c.name)?.enabled) })),
+  };
+}
+
+/**
+ * The partner as the catalogue should see it at one shop: the shop's effective services
+ * and the partner's prices. supportedPrinters is dropped, since it would switch colour
+ * or A3 back on at a shop that turned them off (resolveServicesOffered counts printers).
+ */
+export function shopCatalogPartner(partner: CatalogPartner, shop: CatalogShop | null | undefined): CatalogPartner {
+  if (!shop) return partner;
+  return { servicesOffered: effectiveShopServices(partner, shop), pricing: partner.pricing };
+}
+
+/** The products one shop offers, at the partner's prices. */
+export function catalogForShop(partner: CatalogPartner, shop: CatalogShop | null | undefined): CatalogProduct[] {
+  return catalogForPartner(shopCatalogPartner(partner, shop));
+}
+
+/**
+ * Switches in a shop's services that turn on something the partner does not offer
+ * (empty if none). Shop forms and the shop API refuse such services with these messages.
+ */
+export function shopServicesViolations(partner: CatalogPartner, services: unknown): string[] {
+  if (!isObj(services)) return [];
+  const p = resolveServicesOffered(partner.servicesOffered, partner.supportedPrinters);
+  const out: string[] = [];
+  const walk = (shopPart: unknown, partnerPart: unknown, path: string) => {
+    if (!isObj(shopPart)) return;
+    for (const [k, v] of Object.entries(shopPart)) {
+      const pv = isObj(partnerPart) ? partnerPart[k] : undefined;
+      const here = path ? `${path}.${k}` : k;
+      if (v === true && pv !== true) out.push(`${here}: your business does not offer this; switch it on in your services first`);
+      else if (isObj(v)) walk(v, pv, here);
+    }
+  };
+  for (const [key, value] of Object.entries(services)) {
+    if (key === 'customServices') {
+      if (!Array.isArray(value)) continue;
+      for (const c of value as Array<{ name?: unknown; enabled?: unknown }>) {
+        if (c?.enabled === true && !p.customServices.some((pc) => pc.name === c.name && pc.enabled)) out.push(`customServices.${String(c?.name)}: your business does not offer this`);
+      }
+      continue;
+    }
+    walk(value, (p as unknown as Obj)[key], key);
+  }
+  const shopMax = isObj(services.printing) ? services.printing.maxPaperSize : undefined;
+  if ((shopMax === 'a3' || shopMax === 'a4' || shopMax === 'letter' || shopMax === 'legal') && PAPER_RANK[shopMax] > PAPER_RANK[p.printing.maxPaperSize]) {
+    out.push(`printing.maxPaperSize: your business prints up to ${p.printing.maxPaperSize.toUpperCase()}`);
+  }
+  const lamMax = isObj(services.lamination) ? services.lamination.maxSize : undefined;
+  if (lamMax === 'a3' && p.lamination.maxSize !== 'a3') out.push('lamination.maxSize: your business laminates up to A4');
+  return out;
+}

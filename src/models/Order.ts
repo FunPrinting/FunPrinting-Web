@@ -120,6 +120,8 @@ export interface IOrder {
     recipientPhone?: string;
     pickupLocationId?: string;
     partnerId?: string;
+    /** The shop the customer ordered from (same as Order.shopId). */
+    shopId?: string;
     partnerDeliveryPoint?: string;
     speed?: 'standard' | 'express' | 'sameday' | 'shop';
     /** Who takes it to the customer: a Shiprocket courier, or the shop's own person. */
@@ -175,6 +177,7 @@ export interface IOrder {
   deliveryVerifiedAt?: Date;      // When delivery was verified/confirmed
   deliveryVerifiedBy?: string;    // Email of person who verified delivery
   partnerId?: string;             // Reference to the Partner handling this order
+  shopId?: string;                // The partner's shop that prints it (src/models/Shop.ts); absent on older orders
   createdAt: Date;
   updatedAt: Date;
 }
@@ -319,6 +322,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
     },
     pickupLocationId: String,
     partnerId: String,
+    shopId: String,
     partnerDeliveryPoint: String,
     speed: { type: String, enum: ['standard', 'express', 'sameday', 'shop'] },
     method: { type: String, enum: ['courier', 'shop'] },
@@ -422,6 +426,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
     required: false,
     index: true
   },
+  shopId: { type: String, required: false },
 }, {
   timestamps: true,
 });

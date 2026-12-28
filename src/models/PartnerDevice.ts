@@ -11,6 +11,8 @@ export interface IPartnerDevice {
   _id: mongoose.Types.ObjectId;
   deviceId: string; // random id generated at sign-in, embedded in access tokens as `did`
   partnerId: string;
+  /** The shop this device prints for (PATCH /api/partner/devices/self). Unset: no shop chosen yet. */
+  shopId?: string;
   userId: string;
   name: string;
   platform: 'desktop' | 'mobile' | 'other';
@@ -34,6 +36,7 @@ const deviceSchema = new Schema<IPartnerDevice>(
   {
     deviceId: { type: String, required: true, unique: true },
     partnerId: { type: String, required: true },
+    shopId: String,
     userId: { type: String, required: true },
     name: { type: String, required: true, maxlength: 100 },
     platform: { type: String, enum: ['desktop', 'mobile', 'other'], default: 'other' },
