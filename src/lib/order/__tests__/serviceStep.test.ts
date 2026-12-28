@@ -3,6 +3,7 @@ import { catalogForPartner, PRODUCTS, type CatalogProduct } from '@/lib/catalog'
 import { DEFAULT_OPTIONS, type PrintOptions } from '@/lib/order/files';
 import { SHOP_CODE_ALPHABET, SHOP_CODE_LENGTH, SHOP_CODE_PATTERN } from '@/lib/shops/code';
 import {
+  finishingOptions,
   applyServiceToFile,
   CLIENT_SHOP_CODE_PATTERN,
   EMPTY_SELECTION,
@@ -26,47 +27,54 @@ const shopProducts: CatalogProduct[] = catalogForPartner({
 const doc = (over: Partial<PrintOptions> = {}): PrintOptions => ({ ...DEFAULT_OPTIONS, ...over });
 
 describe('serviceProducts', () => {
-  it('shows every product without prices when there is no shop', () => {
+  it('shows every product to print without prices when there is no shop; finishing is not a card', () => {
     const list = serviceProducts(null);
-    expect(list.map((p) => p.id)).toEqual(PRODUCTS.map((p) => p.id));
+    expect(list.map((p) => p.id)).toEqual(PRODUCTS.filter((p) => p.category !== 'finishing').map((p) => p.id));
     expect(list.every((p) => p.fromPrice === null && p.offered === undefined)).toBe(true);
   });
-
-  it('shows only what the shop offers, with its prices', () => {
+  it('shows only what the shop offers to print, with its prices', () => {
     const list = serviceProducts(shopProducts);
-    expect(list.map((p) => p.id)).toEqual(['print_a4', 'print_legal', 'binding_spiral']);
+    expect(list.map((p) => p.id)).toEqual(['print_a4', 'print_legal']);
     expect(list.find((p) => p.id === 'print_a4')?.fromPrice).toBe(2);
-    expect(list.find((p) => p.id === 'binding_spiral')?.fromPrice).toBe(30);
   });
-
   it('keeps a choice the shop does not offer, marked so the card can say so', () => {
     const list = serviceProducts(shopProducts, 'print_a3');
-    expect(list.map((p) => p.id)).toEqual(['print_a4', 'print_a3', 'print_legal', 'binding_spiral']);
+    expect(list.map((p) => p.id)).toEqual(['print_a4', 'print_a3', 'print_legal']);
     expect(list.find((p) => p.id === 'print_a3')).toMatchObject({ offered: false, fromPrice: null });
     // An offered choice or an unknown id adds nothing
-    expect(serviceProducts(shopProducts, 'print_a4')).toHaveLength(3);
-    expect(serviceProducts(shopProducts, 'nope')).toHaveLength(3);
+    expect(serviceProducts(shopProducts, 'print_a4')).toHaveLength(2);
+    expect(serviceProducts(shopProducts, 'nope')).toHaveLength(2);
   });
-
   it('a shop with no products shows no cards', () => {
     expect(serviceProducts([])).toEqual([]);
   });
 });
-
-describe('groupServices', () => {
-  it('groups into Documents, Finishing and Photo in that order', () => {
-    const sections = groupServices(serviceProducts(null));
-    expect(sections.map((s) => s.label)).toEqual(['Documents', 'Finishing', 'Photo']);
-    expect(sections[0].products.map((p) => p.id)).toEqual(['print_a4', 'print_a3', 'print_legal']);
-    expect(sections[1].products.map((p) => p.id)).toEqual(['binding_spiral', 'binding_perfect', 'binding_staple', 'lamination', 'plastic_file']);
-    expect(sections[2].products.map((p) => p.id)).toEqual(['passport_photo', 'id_card_copy', 'mini_prints']);
+describe('finishingOptions', () => {
+  it('lists the binding types, lamination and plastic file the shop offers, with prices', () => {
+    const f = finishingOptions(shopProducts);
+    expect(f.binding).toEqual([{ type: 'spiral', label: 'Spiral', price: 30 }]);
+    expect(f.lamination).toBeNull();
+    expect(f.plasticFile).toBeNull();
   });
-
-  it('leaves out empty sections', () => {
-    expect(groupServices(serviceProducts(shopProducts)).map((s) => s.label)).toEqual(['Documents', 'Finishing']);
+  it('without a shop shows every option without prices (checkout still checks the shop)', () => {
+    const f = finishingOptions(null);
+    expect(f.binding.map((b) => b.type)).toEqual(['spiral', 'perfect', 'staple']);
+    expect(f.binding.every((b) => b.price === null)).toBe(true);
+    expect(f.lamination).toEqual({ price: null });
+    expect(f.plasticFile).toEqual({ price: null });
   });
 });
-
+describe('groupServices', () => {
+  it('groups into Documents and Photo in that order', () => {
+    const sections = groupServices(serviceProducts(null));
+    expect(sections.map((s) => s.label)).toEqual(['Documents', 'Photo']);
+    expect(sections[0].products.map((p) => p.id)).toEqual(['print_a4', 'print_a3', 'print_legal']);
+    expect(sections[1].products.map((p) => p.id)).toEqual(['passport_photo', 'id_card_copy', 'mini_prints']);
+  });
+  it('leaves out empty sections', () => {
+    expect(groupServices(serviceProducts(shopProducts)).map((s) => s.label)).toEqual(['Documents']);
+  });
+});
 describe('card text', () => {
   it('has a size line for every product', () => {
     for (const p of PRODUCTS) expect(SERVICE_DETAIL[p.id]).toBeTruthy();

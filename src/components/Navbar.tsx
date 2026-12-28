@@ -47,6 +47,7 @@ type SessionUser = {
 
 const STORE_LINKS = [
   { href: '/order', label: 'Order prints' },
+  { href: '/chat', label: 'Chat' },
   { href: '/templates', label: 'Templates' },
   { href: '/my-orders', label: 'My orders' },
   { href: '/my-templates', label: 'My templates', requireAuth: true },

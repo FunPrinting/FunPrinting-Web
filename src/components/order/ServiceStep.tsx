@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, ImageUp, QrCode, ReceiptText, Store, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getProduct, type CatalogProduct, type ProductId } from '@/lib/catalog';
+import { getProduct, type ProductId } from '@/lib/catalog';
 import { isPhotoProductId, type PhotoProductId } from '@/lib/photo/layout';
 import { isServiceOffered, serviceAction, serviceProducts } from '@/lib/order/serviceStep';
 import type { ShopChoice } from '@/components/order/ShopPicker';
@@ -12,43 +12,9 @@ import { ServiceGrid } from '@/components/order/ServiceGrid';
 import { ScanShopDialog } from '@/components/order/ScanShopDialog';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useShopProducts, type ShopProductsSeed } from '@/lib/order/useShopProducts';
 
-/** Products already known for a shop code (the QR-link fetch on /order returns them). */
-export interface ShopProductsSeed {
-  code: string;
-  products: CatalogProduct[];
-}
-
-/** Where the chosen shop's products come from: its own catalogue, else its partner's. */
-function catalogUrl(shop: ShopChoice | undefined): string | null {
-  if (shop?.code) return `/api/shops/${encodeURIComponent(shop.code)}`;
-  if (shop?.id) return `/api/partners/${encodeURIComponent(shop.id)}/catalog`;
-  return null;
-}
-
-/** The chosen shop's products: undefined while loading, null without a shop or if they could not be loaded. */
-function useShopProducts(shop: ShopChoice | undefined, seed: ShopProductsSeed | null | undefined): CatalogProduct[] | null | undefined {
-  const url = catalogUrl(shop);
-  const seeded = seed && shop?.code === seed.code ? seed.products : undefined;
-  const [loaded, setLoaded] = useState<{ url: string; products: CatalogProduct[] | null } | null>(null);
-  useEffect(() => {
-    if (!url || seeded) return;
-    let stale = false;
-    fetch(url)
-      .then((r) => r.json())
-      .then((data) => {
-        if (stale) return;
-        setLoaded({ url, products: data?.success && Array.isArray(data.products) ? data.products : null });
-      })
-      .catch(() => !stale && setLoaded({ url, products: null }));
-    return () => {
-      stale = true;
-    };
-  }, [url, seeded]);
-  if (!url) return null;
-  if (seeded) return seeded;
-  return loaded?.url === url ? loaded.products : undefined;
-}
+export type { ShopProductsSeed };
 
 export interface ServiceStepProps {
   shop: ShopChoice | undefined;
@@ -57,7 +23,7 @@ export interface ServiceStepProps {
   shopProductsSeed?: ShopProductsSeed | null;
   selectedId: ProductId | null;
   onSelect: (id: ProductId) => void;
-  /** Open the file chooser (document and finishing services). */
+  /** Open the file chooser (document services). */
   onChooseFiles: () => void;
   /** Open the photo sheet builder; `offered` is what the shop does (undefined: all). */
   onChoosePhotos: (product: PhotoProductId, offered: PhotoProductId[] | undefined) => void;

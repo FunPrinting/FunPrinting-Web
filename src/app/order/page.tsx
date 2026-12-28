@@ -20,7 +20,8 @@ import { isPhotoProductId, type PhotoProductId } from '@/lib/photo/layout';
 import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
 import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
-import { applyServiceToFile, EMPTY_SELECTION, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
+import { applyServiceToFile, EMPTY_SELECTION, finishingOptions, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
+import { useShopProducts } from '@/lib/order/useShopProducts';
 import { getProduct, type ProductId } from '@/lib/catalog';
 import { addToCart, dataUrlToFile, fileToDataUrl, generateCartId, getCart, getCartItem, removeFromCart, updateCartItem, type CartItem } from '@/lib/cartUtils';
 import { cn } from '@/lib/utils';
@@ -126,6 +127,9 @@ function OrderPageContent() {
   const [shopRequest, setShopRequest] = useState(() => (shopCode ? { code: shopCode, n: 0 } : null));
   const [shopFromLink, setShopFromLink] = useState<'loading' | 'pinned' | 'off'>(shopCode ? 'loading' : 'off');
   const [shopSeed, setShopSeed] = useState<ShopProductsSeed | null>(null);
+  // Binding types, lamination and plastic files the chosen shop offers, shown on each document
+  const shopProducts = useShopProducts(shop, shopSeed);
+  const finishing = useMemo(() => finishingOptions(shopProducts), [shopProducts]);
   // Step 1: the service card the customer tapped (preselected by ?product=) and the options it presets
   const [service, setService] = useState(() => selectService(EMPTY_SELECTION, search.get('product')));
   const productPreset = useMemo(() => presetForNewFiles(service), [service]);
@@ -694,6 +698,7 @@ function OrderPageContent() {
                   key={f.id}
                   file={f}
                   index={i}
+                  finishing={finishing}
                   onChange={(patch) => updateFile(f.id, patch)}
                   onRemove={() => removeFile(f.id)}
                   onRetryUpload={() => {

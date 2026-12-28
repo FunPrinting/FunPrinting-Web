@@ -9,6 +9,8 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Segmented } from '@/components/order/Segmented';
+import { Switch } from '@/components/ui/switch';
+import type { FinishingOptions } from '@/lib/order/serviceStep';
 import { DocumentPreview } from '@/components/order/DocumentPreview';
 
 function Preview({ file }: { file: OrderFile }) {
@@ -42,6 +44,7 @@ export function FileCard({
   file,
   index,
   bindingPrice,
+  finishing,
   onChange,
   onRemove,
   onRetryUpload,
@@ -49,6 +52,8 @@ export function FileCard({
   file: OrderFile;
   index: number;
   bindingPrice?: number;
+  /** What the chosen shop offers; without it the old None / File folder / Binding choice shows. */
+  finishing?: FinishingOptions;
   onChange: (patch: Partial<PrintOptions>) => void;
   onRemove: () => void;
   onRetryUpload?: () => void;
@@ -177,7 +182,9 @@ export function FileCard({
             <Button variant="outline" size="icon" onClick={() => onChange({ copies: Math.min(MAX_COPIES, file.copies + 1) })} disabled={file.copies >= MAX_COPIES} aria-label="One copy more"><Plus /></Button>
           </div>
         </div>
-        {file.pages > 1 ? (
+        {finishing ? (
+          <FinishingControls file={file} finishing={finishing} onChange={onChange} id={id} />
+        ) : file.pages > 1 ? (
           <div className="space-y-1.5 sm:col-span-2">
             <p className="text-sm font-medium">Finishing</p>
             <Segmented
@@ -231,5 +238,54 @@ export function FileCard({
         </div>
       ) : null}
     </Card>
+  );
+}
+
+const plusPrice = (price: number | null, unit: string) => (price !== null ? ` +₹${price}/${unit}` : '');
+
+/** Binding (only what the shop offers), lamination and a plastic file for one document. */
+function FinishingControls({
+  file,
+  finishing,
+  onChange,
+  id,
+}: {
+  file: OrderFile;
+  finishing: FinishingOptions;
+  onChange: (patch: Partial<PrintOptions>) => void;
+  id: (s: string) => string;
+}) {
+  const canBind = file.pages > 1 && finishing.binding.length > 0;
+  const binding = file.finishing === 'binding' ? file.bindingType ?? finishing.binding[0]?.type ?? 'spiral' : 'none';
+  if (!canBind && !finishing.lamination && !finishing.plasticFile) return null;
+  return (
+    <div className="space-y-3 sm:col-span-2">
+      {canBind ? (
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium">Binding</p>
+          <Segmented
+            label="Binding"
+            value={binding}
+            onChange={(v) => onChange(v === 'none' ? { finishing: 'service', bindingType: undefined } : { finishing: 'binding', bindingType: v as NonNullable<PrintOptions['bindingType']> })}
+            options={[
+              { value: 'none', label: 'None' },
+              ...finishing.binding.map((b) => ({ value: b.type, label: `${b.label}${plusPrice(b.price, 'copy')}` })),
+            ]}
+          />
+        </div>
+      ) : null}
+      {finishing.lamination ? (
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor={id('lamination')} className="font-normal">Laminate pages{plusPrice(finishing.lamination.price, 'sheet')}</Label>
+          <Switch id={id('lamination')} checked={Boolean(file.lamination)} onCheckedChange={(v) => onChange({ lamination: v })} />
+        </div>
+      ) : null}
+      {finishing.plasticFile ? (
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor={id('plastic-file')} className="font-normal">Put in a plastic file{plusPrice(finishing.plasticFile.price, 'file')}</Label>
+          <Switch id={id('plastic-file')} checked={Boolean(file.plasticFile)} onCheckedChange={(v) => onChange({ plasticFile: v })} />
+        </div>
+      ) : null}
+    </div>
   );
 }

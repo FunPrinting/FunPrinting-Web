@@ -3,7 +3,8 @@
  * Pure helpers only (no React, no fetch), so they are shared and tested.
  *
  * - serviceProducts: the cards to show, for a chosen shop or for no shop yet.
- * - groupServices: the cards in sections (Documents, Finishing, Photo).
+ * - groupServices: the cards in sections (Documents, Photo). Binding, lamination and plastic
+ *   files are not services of their own: they are options on each document (finishingOptions).
  * - selectService / presetForNewFiles / applyServiceToFile: what tapping a card does to
  *   the file options (via presetForProduct, the same preset the shop QR links use).
  * - parseShopCode: the shop code in a scanned QR (a /s/<code> link) or a typed code.
@@ -34,7 +35,7 @@ export interface ServiceSection {
 }
 
 const SECTION_LABEL: Record<ProductCategory, string> = { document: 'Documents', finishing: 'Finishing', photo: 'Photo' };
-const SECTION_ORDER: ProductCategory[] = ['document', 'finishing', 'photo'];
+const SECTION_ORDER: ProductCategory[] = ['document', 'photo'];
 const CATALOG_ORDER = new Map<string, number>(PRODUCTS.map((p, i) => [p.id, i]));
 
 /** The short line under a card's name: the paper or photo size, or what the finish is. */
@@ -68,7 +69,7 @@ export function formatFromPrice(price: number | null | undefined, unit: ProductU
  * - A shop: only what it offers, with its prices. If the customer's current choice is not
  *   among them it stays visible, marked offered: false, so the problem is shown on the card.
  */
-export function serviceProducts(shopProducts: readonly CatalogProduct[] | null, selectedId?: string | null): ServiceGridProduct[] {
+function allServiceProducts(shopProducts: readonly CatalogProduct[] | null, selectedId?: string | null): ServiceGridProduct[] {
   if (!shopProducts) {
     return PRODUCTS.map((p) => ({ id: p.id, label: p.label, description: p.description, unit: p.unit, category: p.category, icon: p.icon, fromPrice: null }));
   }
@@ -88,7 +89,45 @@ export function serviceProducts(shopProducts: readonly CatalogProduct[] | null, 
   return out.sort((a, b) => (CATALOG_ORDER.get(a.id) ?? 99) - (CATALOG_ORDER.get(b.id) ?? 99));
 }
 
-/** Cards in sections, in the order Documents, Finishing, Photo; empty sections left out. */
+/** The service cards: what to print. Finishing is chosen per document, not here. */
+export function serviceProducts(shopProducts: readonly CatalogProduct[] | null, selectedId?: string | null): ServiceGridProduct[] {
+  return allServiceProducts(shopProducts, selectedId).filter((p) => p.category !== 'finishing');
+}
+
+export type BindingChoice = 'spiral' | 'perfect' | 'staple';
+export interface FinishingOptions {
+  /** Binding types this shop offers, with the price per copy when known. */
+  binding: { type: BindingChoice; label: string; price: number | null }[];
+  lamination: { price: number | null } | null;
+  plasticFile: { price: number | null } | null;
+}
+const BINDING_PRODUCTS: [ProductId, BindingChoice, string][] = [
+  ['binding_spiral', 'spiral', 'Spiral'],
+  ['binding_perfect', 'perfect', 'Perfect'],
+  ['binding_staple', 'staple', 'Staple'],
+];
+/**
+ * The finishing a document can get at the chosen shop. Without a shop (or before its
+ * catalogue loads) every option is shown without a price; checkout still checks the shop.
+ */
+export function finishingOptions(shopProducts: readonly CatalogProduct[] | null | undefined): FinishingOptions {
+  const known = shopProducts ?? null;
+  const offer = (id: ProductId): { price: number | null } | null => {
+    if (!known) return { price: null };
+    const p = known.find((x) => x.id === id);
+    return p ? { price: p.fromPrice ?? null } : null;
+  };
+  return {
+    binding: BINDING_PRODUCTS.flatMap(([id, type, label]) => {
+      const o = offer(id);
+      return o ? [{ type, label, price: o.price }] : [];
+    }),
+    lamination: offer('lamination'),
+    plasticFile: offer('plastic_file'),
+  };
+}
+
+/** Cards in sections, in the order Documents, Photo; empty sections left out. */
 export function groupServices(products: readonly ServiceGridProduct[]): ServiceSection[] {
   return SECTION_ORDER.map((category) => ({ category, label: SECTION_LABEL[category], products: products.filter((p) => p.category === category) })).filter(
     (s) => s.products.length > 0

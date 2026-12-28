@@ -39,8 +39,9 @@ test.describe('choosing a service', () => {
 
     await expect(page.getByText('Printing at').first()).toContainText(QR_SHOP.name);
     const cards = services(page).getByRole('radio');
-    await expect(cards).toHaveCount(3);
-    await expect(services(page).getByRole('radio', { name: /Lamination/ })).toHaveCount(0);
+    // Spiral binding is an option on each file, not a service card
+    await expect(cards).toHaveCount(2);
+    await expect(services(page).getByRole('radio', { name: /Spiral/ })).toHaveCount(0);
     await expect(services(page).getByRole('group', { name: 'Photo' })).toHaveCount(0);
 
     const a3 = services(page).getByRole('radio', { name: /A3 printing/ });
@@ -54,6 +55,9 @@ test.describe('choosing a service', () => {
     await page.locator('input[type=file]').setInputFiles(await pdfFile('poster.pdf', 2));
     // The file card shows the name split into name and extension; its remove button has the full name
     await expect(page.getByRole('button', { name: 'Remove poster.pdf' })).toBeVisible();
+    // The shop offers spiral binding only, so that is the binding option on the file
+    await expect(page.getByRole('radio', { name: 'Spiral +₹30/copy' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Perfect/ })).toHaveCount(0);
     const paper = page.getByRole('radiogroup', { name: 'Paper size' });
     await expect(paper.getByRole('radio', { name: 'A3', exact: true })).toHaveAttribute('aria-checked', 'true');
     await expect(paper.getByRole('radio', { name: 'A4', exact: true })).toHaveAttribute('aria-checked', 'false');
@@ -66,16 +70,16 @@ test.describe('choosing a service', () => {
     await expect(page.getByText('Choose a shop to see prices.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Choose a shop' })).toBeVisible();
     const cards = services(page).getByRole('radio');
-    await expect(cards).toHaveCount(11);
+    await expect(cards).toHaveCount(6);
     await expect(services(page)).not.toContainText('from ₹');
-    for (const section of ['Documents', 'Finishing', 'Photo']) await expect(services(page).getByRole('group', { name: section })).toBeVisible();
+    for (const section of ['Documents', 'Photo']) await expect(services(page).getByRole('group', { name: section })).toBeVisible();
 
     // Still selectable; arrow keys move the choice
-    const lamination = services(page).getByRole('radio', { name: /Lamination/ });
-    await lamination.click();
-    await expect(lamination).toHaveAttribute('aria-checked', 'true');
-    await lamination.press('ArrowRight');
-    await expect(services(page).getByRole('radio', { name: /Plastic file/ })).toHaveAttribute('aria-checked', 'true');
+    const a3 = services(page).getByRole('radio', { name: /A3/ });
+    await a3.click();
+    await expect(a3).toHaveAttribute('aria-checked', 'true');
+    await a3.press('ArrowRight');
+    await expect(services(page).getByRole('radio', { name: /Legal/ })).toHaveAttribute('aria-checked', 'true');
 
     // A photo service switches the main button to the photo builder
     await services(page).getByRole('radio', { name: /Passport photos/ }).click();
@@ -93,6 +97,6 @@ test.describe('choosing a service', () => {
     await dialog.getByRole('button', { name: 'Go' }).click();
     await page.waitForURL(`**/order?shop=${CODE}`);
     await expect(page.getByText('Printing at').first()).toContainText(QR_SHOP.name);
-    await expect(services(page).getByRole('radio')).toHaveCount(3);
+    await expect(services(page).getByRole('radio')).toHaveCount(2);
   });
 });
