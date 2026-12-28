@@ -211,6 +211,16 @@ describe('chat order flow', () => {
     await syncOrderFromJob(draft!.orderId!, 'printing');
     await syncOrderFromJob(draft!.orderId!, 'printing');
     expect(await ChatMessage.countDocuments({ conversationId: id, body: /Printing order/ })).toBe(1);
+    // Reopening the chat after a finished order starts the next one; the old draft keeps its order
+    expect(await openChat()).toBe(id);
+    const drafts = await OrderDraft.find({ conversationId: id }).sort({ seq: 1 }).lean();
+    expect(drafts.map((d) => [d.seq, d.state, Boolean(d.orderId)])).toEqual([
+      [1, 'paid', true],
+      [2, 'collecting', false],
+    ]);
+    // Status updates for the first order still reach this thread
+    await syncOrderFromJob(draft!.orderId!, 'printed');
+    expect(await ChatMessage.exists({ conversationId: id, body: /is printed/ })).toBeTruthy();
   });
 
   it('Cash on pickup creates the COD order through the same checkout, in the same thread', async () => {

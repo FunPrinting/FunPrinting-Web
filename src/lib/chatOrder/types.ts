@@ -267,3 +267,35 @@ export interface EngineResult {
   /** False when the event meant nothing to the order (e.g. small talk): let the support assistant answer. */
   handled: boolean;
 }
+
+// --- views for clients ------------------------------------------------------------
+
+/** The draft as a thread shows it (no receipts; staff get no payment link). */
+export interface DraftView {
+  id: string;
+  state: OrderDraftData['state'];
+  partnerId?: string;
+  shopId?: string;
+  shopName?: string;
+  items: Array<Omit<OrderDraftData['items'][number], 'receipt'> & { card: ItemCard | null }>;
+  selectedItemId?: string;
+  delivery: OrderDraftData['delivery'];
+  quote?: OrderDraftData['quote'];
+  payment?: OrderDraftData['payment'];
+  orderId?: string;
+  awaiting: OrderDraftData['awaiting'];
+  version: number;
+  photoProducts: string[];
+}
+
+
+export interface DraftSummary {
+  draftId: string;
+  state: OrderDraftData['state'];
+  items: Array<{ fileName: string; pages: number; summary: string }>;
+  delivery: string;
+  total?: number; // paise
+  orderId?: string;
+  paymentMethod?: 'online' | 'cod';
+}
+

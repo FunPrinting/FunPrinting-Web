@@ -70,6 +70,13 @@ export async function POST(request: NextRequest) {
     if (carried || (shopId && shopId !== draft.shopId && ['collecting', 'quoted'].includes(draft.state))) {
       if (!carried) await OrderDraft.updateOne({ _id: draft.id }, { $set: { shopId }, $inc: { version: 1 } });
       await dispatch({ conv, user, event: { type: 'shop_selected' }, requestOrigin: request.nextUrl.origin });
+    } else if (existing && (existing.state === 'paid' || existing.state === 'cancelled')) {
+      // Coming back after a finished order (or from a shop's QR code): start the next one
+      await dispatch({ conv, user, event: { type: 'new_order' }, fresh: true, requestOrigin: request.nextUrl.origin });
+      if (shopId && shopId !== existing.shopId) {
+        const next = await latestDraft(conv.conversationId);
+        if (next) await OrderDraft.updateOne({ _id: next.id }, { $set: { shopId }, $inc: { version: 1 } });
+      }
     } else if (isNew) {
       if (shopId && shopId !== draft.shopId) await OrderDraft.updateOne({ _id: draft.id }, { $set: { shopId }, $inc: { version: 1 } });
       await dispatch({ conv, user, event: { type: 'start' }, requestOrigin: request.nextUrl.origin });

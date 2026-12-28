@@ -23,7 +23,9 @@ import type { IShop } from '@/models/Shop';
 import { buildItemCard, capabilities, deliveryLabel, handleEvent, itemSummary, newDraft, toQuoteFile, type EngineContext, type EngineShop, type SlotChoice } from '@/lib/chatOrder/engine';
 import { parseInstruction, parsePageList } from '@/lib/chatOrder/parser';
 import { looksLikeInstruction, parseWithGemini } from '@/lib/chatOrder/gemini';
-import type { BotMessage, ChatOrderEvent, DeliveryAddress, DeliveryChoice, ItemCard, OrderDraftData } from '@/lib/chatOrder/types';
+import type { BotMessage, ChatOrderEvent, DeliveryAddress, DeliveryChoice, DraftView, OrderDraftData } from '@/lib/chatOrder/types';
+export type { DraftSummary, DraftView } from '@/lib/chatOrder/types';
+import type { DraftSummary } from '@/lib/chatOrder/types';
 
 /**
  * The website adapter around the pure engine (engine.ts): loads the shop context,
@@ -216,6 +218,8 @@ export interface DispatchInput {
   requestOrigin?: string;
   /** Start a new draft before handling (new_order). */
   fresh?: boolean;
+  /** Target this draft instead of the conversation's current one (an older order's updates). */
+  draftId?: string;
 }
 
 export interface DispatchResult {
@@ -244,7 +248,7 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
     });
     messages.push(saved.message);
   }
-  let draft = await currentDraftFor(conv, input.user);
+  let draft = input.draftId ? await draftById(input.draftId, conv.conversationId) : await currentDraftFor(conv, input.user);
   if (input.fresh && (draft.items.length || draft.state !== 'collecting')) {
     const latest = await OrderDraft.findOne({ conversationId: conv.conversationId }).sort({ seq: -1 }).select('seq').lean<{ seq: number } | null>();
     draft = await createDraft(conv, input.user ?? { id: draft.userId, email: draft.userEmail, name: draft.customer.name }, (latest?.seq ?? 0) + 1, { shopId: draft.shopId });
@@ -269,6 +273,12 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
     return { draft: current, messages, handled: out.handled };
   }
   throw new Error('The order changed too many times at once; please try again.');
+}
+
+async function draftById(id: string, conversationId: string): Promise<OrderDraftData> {
+  const doc = await OrderDraft.findOne({ _id: id, conversationId }).lean<LeanDraft | null>();
+  if (!doc) throw new Error('Order draft not found');
+  return toData(doc);
 }
 
 async function currentDraftFor(conv: IConversation, user?: SessionUser): Promise<OrderDraftData> {
@@ -348,7 +358,7 @@ async function runCheckout(conv: IConversation, draft: OrderDraftData, method: '
     if (!known) logger.error({ err: error, draftId: draft.id }, 'chat checkout failed');
     event = { type: 'checkout_failed', reason: known && error instanceof Error ? error.message : 'Something went wrong while placing the order. Please try again in a minute.' };
   }
-  return dispatch({ conv, user, event });
+  return dispatch({ conv, user, event, draftId: draft.id });
 }
 
 // --- free text ----------------------------------------------------------------------
@@ -389,23 +399,6 @@ export async function deliveryChoicesFor(draft: OrderDraftData, address: Deliver
 }
 
 // --- view ---------------------------------------------------------------------------
-
-export interface DraftView {
-  id: string;
-  state: OrderDraftData['state'];
-  partnerId?: string;
-  shopId?: string;
-  shopName?: string;
-  items: Array<Omit<OrderDraftData['items'][number], 'receipt'> & { card: ItemCard | null }>;
-  selectedItemId?: string;
-  delivery: OrderDraftData['delivery'];
-  quote?: OrderDraftData['quote'];
-  payment?: OrderDraftData['payment'];
-  orderId?: string;
-  awaiting: OrderDraftData['awaiting'];
-  version: number;
-  photoProducts: string[];
-}
 
 /** The draft as the thread shows it. Receipts never leave the server; staff don't get the payment link. */
 export async function draftView(draft: OrderDraftData, role: 'customer' | 'partner'): Promise<DraftView> {
@@ -449,10 +442,10 @@ export async function syncDraftPayment(conv: IConversation, draft: OrderDraftDat
   const p = await Payment.findOne({ referenceId: draft.payment.referenceId }).select('status orderId amountPaid amounts expiresAt referenceId').lean<IPayment | null>();
   if (!p) return null;
   if (p.status === 'paid' || p.status === 'partially_refunded') {
-    return dispatch({ conv, event: { type: 'payment_completed', orderId: p.orderId ?? draft.orderId ?? '', referenceId: p.referenceId, total: p.amountPaid ?? p.amounts.total } });
+    return dispatch({ conv, draftId: draft.id, event: { type: 'payment_completed', orderId: p.orderId ?? draft.orderId ?? '', referenceId: p.referenceId, total: p.amountPaid ?? p.amounts.total } });
   }
   if (p.status === 'expired' || p.status === 'cancelled' || (p.status === 'created' && new Date(p.expiresAt).getTime() < Date.now() - 60_000)) {
-    return dispatch({ conv, event: { type: 'payment_expired', referenceId: p.referenceId } });
+    return dispatch({ conv, draftId: draft.id, event: { type: 'payment_expired', referenceId: p.referenceId } });
   }
   return null;
 }
@@ -469,14 +462,14 @@ async function draftForOrder(orderId: string): Promise<{ conv: IConversation; dr
 export async function notifyChatOrderPaid(orderId: string, referenceId?: string, totalPaise?: number): Promise<void> {
   const found = await draftForOrder(orderId);
   if (!found) return;
-  await dispatch({ conv: found.conv, event: { type: 'payment_completed', orderId, referenceId, total: totalPaise } });
+  await dispatch({ conv: found.conv, draftId: found.draft.id, event: { type: 'payment_completed', orderId, referenceId, total: totalPaise } });
 }
 
 /** Called where an order's status changes (job sync, shop updates, QR pickup). Posts each status once. */
 export async function postChatOrderStatus(orderId: string, status: string, detail?: string): Promise<void> {
   const found = await draftForOrder(orderId);
   if (!found) return;
-  await dispatch({ conv: found.conv, event: { type: 'order_status', orderId, status, ...(detail ? { detail } : {}) } });
+  await dispatch({ conv: found.conv, draftId: found.draft.id, event: { type: 'order_status', orderId, status, ...(detail ? { detail } : {}) } });
 }
 
 /** Fire-and-forget wrapper for hooks: never throws into the caller. */
@@ -486,16 +479,6 @@ export function postChatOrderStatusSafe(orderId: string, status: string): Promis
 
 export async function recentMessages(conversationId: string, since: Date): Promise<IChatMessage[]> {
   return ChatMessage.find({ conversationId, createdAt: { $gte: since } }).sort({ createdAt: 1 }).lean<IChatMessage[]>();
-}
-
-export interface DraftSummary {
-  draftId: string;
-  state: OrderDraftData['state'];
-  items: Array<{ fileName: string; pages: number; summary: string }>;
-  delivery: string;
-  total?: number; // paise
-  orderId?: string;
-  paymentMethod?: 'online' | 'cod';
 }
 
 /** Current draft of each conversation, summarised for chat lists (staff inbox, /chat). */
