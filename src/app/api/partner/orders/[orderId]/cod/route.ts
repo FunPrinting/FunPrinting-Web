@@ -3,7 +3,9 @@ import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import { resolvePartnerRequest } from '@/lib/authz';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
-import { createJobForOrder, announce } from '@/lib/jobs/service';
+import { COD_PICKUP_READY_STATUSES, isCodNoShowAllowed } from '@/lib/cod';
+import { createJobForOrder, announce, JobError } from '@/lib/jobs/service';
+import { orderOwnerUserFilter } from '@/lib/orderOwner';
 import { forPartner } from '@/lib/partnerOrderView';
 import Conversation from '@/models/Conversation';
 import Order from '@/models/Order';
@@ -20,7 +22,8 @@ const codActionSchema = z.object({
  * Partner actions for Cash on Pickup orders:
  * - approve: approves COD after chat verification and queues PrintJob
  * - decline: cancels unprinted COD request cleanly (never calls Razorpay)
- * - no_show: cancels order + increments User.failedCodCount & blocks future COD
+ * - no_show: once printed/ready for pickup and unpaid, cancels the order and increments
+ *   failedCodCount / blocks future COD for the account that placed it
  * - mark_collected: counter fallback to record cash received and complete pickup
  */
 export async function POST(
@@ -74,7 +77,31 @@ export async function POST(
         return NextResponse.json({ success: false, error: 'Order changed meanwhile; refresh and try again' }, { status: 409 });
       }
 
-      const job = await createJobForOrder(orderId, { actor: `partner:${partnerIdStr}`, paidAt: now });
+      // createJobForOrder needs the order approved first (it re-reads the order), so on
+      // failure put the order back to pending_cod_approval instead of leaving it stuck in
+      // processing with no job. If a job was created before the error, keep the approval.
+      let job: { jobId: string; status: string };
+      try {
+        job = await createJobForOrder(orderId, { actor: `partner:${partnerIdStr}`, paidAt: now });
+      } catch (error) {
+        const existingJob = await PrintJob.findOne({ orderId }).lean<{ jobId: string; status: string } | null>();
+        if (!existingJob) {
+          await Order.updateOne(
+            { _id: order._id, status: 'processing', 'cod.approvedAt': now },
+            {
+              $set: { status: 'pending_cod_approval', orderStatus: order.orderStatus ?? 'pending' },
+              $unset: { 'cod.approvedAt': '', 'cod.approvedBy': '' },
+            }
+          );
+          console.error('COD approve: print job creation failed, approval rolled back:', error);
+          const status = error instanceof JobError ? error.status : 500;
+          return NextResponse.json(
+            { success: false, error: error instanceof JobError ? error.message : 'Could not send the order to the print queue. Please try again.' },
+            { status }
+          );
+        }
+        job = existingJob;
+      }
       try {
         const conv = await ensureOrderConversation({ orderId });
         await Conversation.updateOne({ conversationId: conv.conversationId }, { $set: { codApprovalStatus: 'approved' } });
@@ -131,12 +158,23 @@ export async function POST(
     }
 
     if (action === 'no_show') {
-      if (['completed', 'cancelled', 'refunded'].includes(order.status)) {
-        return NextResponse.json({ success: false, error: `Order is already ${order.status}` }, { status: 409 });
+      // A no-show penalises the customer, so it is only possible once the prints were ready to collect
+      if (!isCodNoShowAllowed(order)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: order.paymentStatus === 'completed'
+              ? 'Cash for this order was already collected'
+              : COD_PICKUP_READY_STATUSES.includes(order.status)
+                ? `Order is already ${order.status}`
+                : `A no-show can only be marked once the order is printed or ready for pickup (it is ${order.status})`,
+          },
+          { status: 409 }
+        );
       }
       const why = reason || 'Customer did not collect COD order';
       const updated = await Order.findOneAndUpdate(
-        { _id: order._id, status: { $nin: ['completed', 'cancelled', 'refunded'] }, ...ownedBy },
+        { _id: order._id, status: { $in: [...COD_PICKUP_READY_STATUSES] }, paymentStatus: { $ne: 'completed' }, ...ownedBy },
         {
           $set: {
             status: 'cancelled',
@@ -164,12 +202,10 @@ export async function POST(
       ).lean<{ partnerId?: string } | null>();
       if (job?.partnerId) await announce(job as never, job.partnerId, 'cancelled').catch(() => undefined);
 
-      const email = String(order.customerInfo?.email || '').toLowerCase();
-      if (email) {
-        await User.updateOne(
-          { email },
-          { $inc: { failedCodCount: 1 }, $set: { codBlocked: true } }
-        );
+      // Penalise the account that placed the order (userId; older orders: account email)
+      const owner = orderOwnerUserFilter(order);
+      if (owner) {
+        await User.updateOne(owner, { $inc: { failedCodCount: 1 }, $set: { codBlocked: true } });
       }
 
       try {
