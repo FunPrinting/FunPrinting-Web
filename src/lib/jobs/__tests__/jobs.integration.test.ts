@@ -49,6 +49,7 @@ import Order from '@/models/Order';
 import Partner from '@/models/Partner';
 import PartnerDevice from '@/models/PartnerDevice';
 
+const admin = { type: 'admin' as const, id: 'admin@x.com' };
 let mongo: MongoMemoryServer;
 let autoShop = '';
 let manualShop = '';
@@ -367,15 +368,15 @@ describe('review fixes', () => {
     const { jobId } = await createJobForOrder(orderId);
     const d = { partnerId: autoShop, deviceId: 'dev-rsnd1' };
     await claimJob(d, jobId);
-    await expect(resendJob(orderId, 'admin@x.com')).rejects.toThrow(/print it again/);
+    await expect(resendJob(orderId, admin)).rejects.toThrow(/print it again/);
     await reportJob(jobId, d, 'printed');
-    await expect(resendJob(orderId, 'admin@x.com')).rejects.toThrow(/print it again/);
-    expect((await resendJob(orderId, 'admin@x.com', true)).status).toBe('queued');
+    await expect(resendJob(orderId, admin)).rejects.toThrow(/print it again/);
+    expect((await resendJob(orderId, admin, { force: true })).status).toBe('queued');
   });
 
   it('resend for an old order that was already printed records it instead of printing again', async () => {
     const orderId = await paidOrder(autoShop, { status: 'printed', orderStatus: 'printed' });
-    await expect(resendJob(orderId, 'admin@x.com')).rejects.toThrow(/use force/);
+    await expect(resendJob(orderId, admin)).rejects.toThrow(/use force/);
     expect((await jobOf(orderId)).status).toBe('printed');
   });
 

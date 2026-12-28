@@ -26,14 +26,23 @@ export async function GET(request: NextRequest) {
 
     const orders = await Order.find(query).sort({ createdAt: -1 }).lean<Array<Record<string, any>>>();
     const jobs = await PrintJob.find({ orderId: { $in: orders.map((o) => o.orderId) } })
-      .select('jobId orderId status acceptBy refundBy acceptanceMode printedBy claim.printer')
-      .lean<Array<Pick<IPrintJob, 'jobId' | 'orderId' | 'status' | 'acceptBy' | 'refundBy' | 'acceptanceMode' | 'printedBy' | 'claim'>>>();
+      .select('jobId orderId status acceptBy refundBy acceptanceMode printedBy printedAt claim.printer claim.leaseUntil lastError needsAttention failureCount reprintCount')
+      .lean<Array<Pick<IPrintJob, 'jobId' | 'orderId' | 'status' | 'acceptBy' | 'refundBy' | 'acceptanceMode' | 'printedBy' | 'printedAt' | 'claim' | 'lastError' | 'needsAttention' | 'failureCount' | 'reprintCount'>>>();
     const jobByOrder = new Map(jobs.map((j) => [j.orderId, j]));
 
     const result = orders.map((o) => {
       const j = jobByOrder.get(o.orderId);
       const view = forPartner(o);
-      return j ? { ...view, job: { jobId: j.jobId, status: j.status, acceptBy: j.acceptBy, refundBy: j.refundBy, acceptanceMode: j.acceptanceMode, printedBy: j.printedBy, printer: j.claim?.printer } } : view;
+      return j
+        ? {
+            ...view,
+            job: {
+              jobId: j.jobId, status: j.status, acceptBy: j.acceptBy, refundBy: j.refundBy, acceptanceMode: j.acceptanceMode, printedBy: j.printedBy, printedAt: j.printedAt,
+              printer: j.claim?.printer, leaseUntil: j.claim?.leaseUntil,
+              lastError: j.lastError, needsAttention: j.needsAttention, failureCount: j.failureCount ?? 0, reprintCount: j.reprintCount ?? 0,
+            },
+          }
+        : view;
     });
 
     if (Date.now() - lastSweep > 60_000) {

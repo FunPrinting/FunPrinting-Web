@@ -41,6 +41,8 @@ export interface JobEvent {
   at: Date;
   type: string;
   actor: string; // 'system', 'partner:<id>', 'device:<id>', 'admin:<email>', 'customer'
+  // Types include created, accepted, claimed, printing, printed, failed, released, cancelled,
+  // retried / reprinted / cancelled_by_shop / attention_dismissed (shop), resent / resent_forced (admin override)
   detail?: string;
 }
 
@@ -102,6 +104,10 @@ export interface IPrintJob {
   customerChoice?: { tokenHash: string; sentAt: Date };
   lastError?: string;
   needsAttention?: string;
+  /** Failed reports since the job was last put back in the queue (retry / reprint / resend). */
+  failureCount?: number;
+  /** Times the shop (or an admin override) sent a printed job to the printer again. */
+  reprintCount?: number;
   version: number;
   history: JobEvent[];
   createdAt: Date;
@@ -181,6 +187,8 @@ const printJobSchema = new Schema<IPrintJob>(
     customerChoice: { tokenHash: String, sentAt: Date },
     lastError: String,
     needsAttention: String,
+    failureCount: Number,
+    reprintCount: Number,
     version: { type: Number, default: 0 },
     history: {
       type: [new Schema<JobEvent>({ at: Date, type: String, actor: String, detail: String }, { _id: false })],

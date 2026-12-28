@@ -55,7 +55,9 @@ export async function GET(
 }
 
 /**
- * PATCH /api/admin/orders/[id] with { status }: set where a paid order is in fulfilment.
+ * PATCH /api/admin/orders/[id] with { status, overrideReason }: emergency override of where
+ * a paid order is in fulfilment (shops move their own orders). 400 without a reason; the
+ * reason is written to the print job history.
  * Admins may move in either direction to correct a mistake; payment states
  * (pending_payment, cancelled, refunded) are changed only by payments and the job's cancel action.
  */
@@ -71,6 +73,13 @@ export async function PATCH(
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));
     const target = typeof body?.status === 'string' ? body.status : '';
+    const overrideReason = typeof body?.overrideReason === 'string' ? body.overrideReason.trim().slice(0, 300) : '';
+    if (!overrideReason) {
+      return NextResponse.json(
+        { success: false, error: 'overrideReason is required: shops update their own orders; admins only override in an emergency' },
+        { status: 400 }
+      );
+    }
 
     if (!target || target === 'paid' || STATUS_RANK[target] === undefined) {
       return NextResponse.json(
@@ -96,10 +105,11 @@ export async function PATCH(
     const order = await Order.findOneAndUpdate(query, update, { returnDocument: 'after' });
     if (!order) return NextResponse.json({ success: false, error: 'Order not found' }, { status: 404 });
 
-    const { syncJobFromOrderStatus } = await import('@/lib/jobs/service');
+    const { recordAdminOverride, syncJobFromOrderStatus } = await import('@/lib/jobs/service');
     await syncJobFromOrderStatus(order.orderId, target, `admin:${auth.email}`).catch((error) => console.error('Job sync failed:', error));
+    await recordAdminOverride(order.orderId, auth.email, `status ${current.status} → ${target}: ${overrideReason}`).catch((error) => console.error('Override log failed:', error));
 
-    logOrderEvent('status_updated', order.orderId, { from: current.status, to: target, updatedBy: `admin:${auth.email}` });
+    logOrderEvent('status_updated', order.orderId, { from: current.status, to: target, updatedBy: `admin:${auth.email}`, overrideReason }, 'warn');
     return NextResponse.json({ success: true, order });
   } catch (error) {
     console.error('Error updating order:', error);
