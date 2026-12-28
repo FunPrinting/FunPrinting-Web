@@ -94,6 +94,11 @@ function filesFromOrder(order: Record<string, any>): JobFile[] {
       sided: fo.sided || opts.sided || 'single',
       copies: fo.copies || opts.copies || 1,
       colorPages: colors?.colorPages?.length ? colors.colorPages : undefined,
+      product: fo.product,
+      bindingType: fo.bindingType,
+      lamination: fo.lamination,
+      plasticFile: fo.plasticFile,
+      perSheet: fo.perSheet,
     };
   });
 }

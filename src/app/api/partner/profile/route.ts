@@ -4,6 +4,8 @@ import { resolvePartnerRequest } from '@/lib/authz';
 import { ensureCourierPickup } from '@/lib/delivery/options';
 import { scheduleSlotsArraySchema } from '@/lib/scheduling';
 import { partnerCodSchema } from '@/lib/cod';
+import { defaultServicesOffered } from '@/lib/catalog';
+import { firstIssue, mergeServicesOffered, partnerPricingSchema, pricingUpdates, servicesOfferedSchema } from '@/lib/partnerCatalogSettings';
 import Partner from '@/models/Partner';
 
 const partnerAiSchema = z.object({
@@ -51,7 +53,29 @@ export async function POST(request: NextRequest) {
     if (resolved instanceof NextResponse) return resolved;
     const { userId } = resolved;
 
-    const data = await request.json();
+    let data;
+    try {
+      data = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, error: 'Invalid JSON body' }, { status: 400 });
+    }
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+      return NextResponse.json({ success: false, error: 'Invalid profile data' }, { status: 400 });
+    }
+
+    // Prices and services: known keys only, prices finite and ≥ 0 (src/lib/partnerCatalogSettings.ts)
+    let pricingInput;
+    if (data.pricing !== undefined) {
+      const parsed = partnerPricingSchema.safeParse(data.pricing);
+      if (!parsed.success) return NextResponse.json({ success: false, error: firstIssue('pricing', parsed.error) }, { status: 400 });
+      pricingInput = parsed.data;
+    }
+    let servicesInput;
+    if (data.servicesOffered !== undefined) {
+      const parsed = servicesOfferedSchema.safeParse(data.servicesOffered);
+      if (!parsed.success) return NextResponse.json({ success: false, error: firstIssue('servicesOffered', parsed.error) }, { status: 400 });
+      servicesInput = parsed.data;
+    }
 
     let partner = resolved.partner;
 
@@ -89,12 +113,15 @@ export async function POST(request: NextRequest) {
           if (self.etaMinutes !== undefined) partner.set('delivery.self.etaMinutes', self.etaMinutes);
         }
       }
-      if (data.servicesOffered) {
-        partner.servicesOffered = { ...partner.servicesOffered, ...data.servicesOffered };
+      if (servicesInput) {
+        partner.servicesOffered = mergeServicesOffered(partner.servicesOffered, servicesInput);
         partner.markModified('servicesOffered');
       }
-      if (data.pricing) {
-        partner.pricing = data.pricing;
+      if (pricingInput) {
+        // Only the prices sent change; the rest keep their saved values
+        const current = typeof partner.toObject === 'function' ? partner.toObject().pricing : partner.pricing;
+        for (const [path, value] of pricingUpdates(pricingInput, current)) partner.set(`pricing.${path}`, value);
+        partner.markModified('pricing.binding');
       }
       if (data.deliveryPoints) {
         partner.deliveryPoints = data.deliveryPoints;
@@ -163,11 +190,8 @@ export async function POST(request: NextRequest) {
         isActive: false,
         isOnline: false,
         earnings: { totalRevenue: 0, pendingPayout: 0 },
-        servicesOffered: data.servicesOffered || {
-          printing: { enabled: true, maxPaperSize: 'a4', supportsColor: true, supportsBlackAndWhite: true, supportsDoubleSided: false },
-          binding: { enabled: false, types: { spiral: false, perfect: false, staple: false } },
-        },
-        pricing: data.pricing || { perPageBW: 2, perPageColor: 5, binding: { spiral: 30, perfect: 50, staple: 10 } },
+        servicesOffered: servicesInput ? mergeServicesOffered(defaultServicesOffered(), servicesInput) : defaultServicesOffered(),
+        pricing: pricingInput || { perPageBW: 2, perPageColor: 5, binding: { spiral: 30, perfect: 50, staple: 10 } },
         deliveryPoints: data.deliveryPoints || [],
         phoneNumbers: data.phoneNumbers || []
       });

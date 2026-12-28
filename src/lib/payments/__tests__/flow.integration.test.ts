@@ -237,6 +237,57 @@ describe('checkout', () => {
     await expect(createPrintCheckout(user, checkoutInput({ delivery: { type: 'pickup', partnerId: String(p._id) } }), 'http://x')).rejects.toThrow(/not available/);
   });
 
+  describe('catalogue options (only what the shop offers)', () => {
+    const fileWith = (o: Record<string, unknown>) => [{ receipt: receipt(10), pageSize: 'A4', color: 'bw', sided: 'single', copies: 1, ...o }];
+    const setServices = (servicesOffered: Record<string, unknown>) => Partner.updateOne({ _id: shopId }, { $set: { servicesOffered } });
+    const attempt = (o: Record<string, unknown>) => createPrintCheckout(user, checkoutInput({ files: fileWith(o) }), 'http://x');
+    it('rejects A3 at an A4 shop', async () => {
+      await setServices({ printing: { enabled: true, maxPaperSize: 'a4', supportsColor: true, supportsBlackAndWhite: true, supportsDoubleSided: true } });
+      await expect(attempt({ pageSize: 'A3' })).rejects.toThrow(/cannot print A3/);
+      expect(await Order.countDocuments()).toBe(0);
+    });
+    it('rejects colour at a B&W shop', async () => {
+      await setServices({ printing: { enabled: true, maxPaperSize: 'a3', supportsColor: false, supportsBlackAndWhite: true, supportsDoubleSided: true } });
+      await expect(attempt({ color: 'color' })).rejects.toThrow(/black & white only/);
+      await expect(attempt({ color: 'mixed', colorPages: [1] })).rejects.toThrow(/black & white only/);
+    });
+    it('rejects double-sided when the shop prints single-sided only (the default)', async () => {
+      await expect(attempt({ sided: 'double' })).rejects.toThrow(/double-sided/);
+    });
+    it('rejects a binding type the shop has not enabled, and binding at a shop without it', async () => {
+      await expect(attempt({ service: 'binding' })).rejects.toThrow(/does not offer binding/);
+      await setServices({ binding: { enabled: true, types: { spiral: true, perfect: false, staple: false } } });
+      await expect(attempt({ service: 'binding', bindingType: 'perfect' })).rejects.toThrow(/perfect binding/);
+    });
+    it('rejects a disabled photo product, lamination and plastic file', async () => {
+      await setServices({ photo: { passport: true, idCard: false, miniPrints: false } });
+      await expect(attempt({ product: 'mini_prints' })).rejects.toThrow(/does not offer mini prints/);
+      await expect(attempt({ lamination: true })).rejects.toThrow(/lamination/);
+      await expect(attempt({ plasticFile: true })).rejects.toThrow(/plastic files/);
+    });
+    it('prices and stores the options a shop offers; binding without a type uses the shop’s first type', async () => {
+      await setServices({
+        binding: { enabled: true, types: { spiral: false, perfect: false, staple: true } },
+        lamination: { enabled: true, maxSize: 'a4' },
+        photo: { passport: true },
+      });
+      // 10 pages × ₹5 + stapling ₹10 + lamination 10 sheets × ₹20 (default) = ₹260
+      const r = await attempt({ service: 'binding', lamination: true });
+      expect(r.amounts.subtotal).toBe(26000);
+      const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+      expect(order.printingOptions.fileOptions[0]).toMatchObject({ pageSize: 'A4', bindingType: 'staple', lamination: true });
+      // Passport photos: 2 sheets × ₹50 (default sheet price)
+      const p = await attempt({ product: 'passport_photo', copies: 2, perSheet: 8 });
+      expect(p.amounts.subtotal).toBe(10000);
+    });
+    it('Legal prints at an A4 shop', async () => {
+      // The fixture sets A4 prices only; the model fills Legal with its defaults (₹2 B&W)
+      const r = await attempt({ pageSize: 'Legal' });
+      expect(r.amounts.subtotal).toBe(2000);
+      const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+      expect(order.printingOptions.pageSize).toBe('Legal');
+    });
+  });
   describe('home delivery', () => {
     const address = { recipientName: 'B', recipientPhone: '98765 43210', address: 'X', city: 'C', state: 'S', pinCode: '110001' };
     // Shop at lng 77, lat 28; 0.01° of latitude ≈ 1.1 km

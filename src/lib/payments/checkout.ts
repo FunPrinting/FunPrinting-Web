@@ -15,6 +15,7 @@ import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { normalisePhoneInput } from '@/lib/phoneValidation';
 import { verifyUploadReceipt, type UploadReceipt } from '@/lib/uploads/receipt';
 import { DEFAULT_PARTNER_PRICING, normaliseColorPages, parcelWeightKg, quotePrintOrder, QuoteError, type QuoteFile } from '@/lib/payments/quote';
+import { defaultBindingType, isOptionAllowed } from '@/lib/catalog';
 import { assertChargeable, paiseToRupees, rupeesToPaise, withProcessingFee } from '@/lib/payments/money';
 import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/lib/payments/links';
 import type { SessionUser } from '@/lib/authz';
@@ -40,12 +41,18 @@ export const printCheckoutSchema = z.object({
     .array(
       z.object({
         receipt: z.string().min(10),
-        pageSize: z.enum(['A4', 'A3']),
+        pageSize: z.enum(['A4', 'A3', 'Legal']),
         color: z.enum(['color', 'bw', 'mixed']),
         sided: z.enum(['single', 'double']),
         copies: z.number().int().min(1).max(100),
         colorPages: z.array(z.number().int().positive()).max(2000).optional(),
         service: z.enum(['binding', 'file', 'service']).optional(),
+        // Catalogue options (src/lib/catalog.ts); the shop must offer each one
+        product: z.enum(['print_a4', 'print_a3', 'print_legal', 'passport_photo', 'id_card_copy', 'mini_prints']).optional(),
+        bindingType: z.enum(['spiral', 'perfect', 'staple']).optional(),
+        lamination: z.boolean().optional(),
+        plasticFile: z.boolean().optional(),
+        perSheet: z.number().int().min(1).max(48).optional(),
       })
     )
     .min(1, 'Add at least one file')
@@ -138,13 +145,23 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     copies: f.copies,
     colorPages: f.color === 'mixed' ? f.colorPages : undefined,
     service: f.service,
+    bindingType: f.bindingType,
+    lamination: f.lamination,
+    plasticFile: f.plasticFile,
+    product: f.product,
   }));
 
   // 2. Shop: every order goes to an approved partner (the platform's own shop is one too)
   const partner = await Partner.findOne({ _id: input.delivery.partnerId, isActive: true }).lean<
-    (PartnerDeliveryFields & { pricing?: any; razorpayAccountId?: string; scheduleSlots?: ScheduleSlotTemplate[]; cod?: Partial<PartnerCodConfig> }) | null
+    (PartnerDeliveryFields & { pricing?: any; servicesOffered?: unknown; supportedPrinters?: Array<{ isColor?: boolean; paperSizes?: string[] }>; razorpayAccountId?: string; scheduleSlots?: ScheduleSlotTemplate[]; cod?: Partial<PartnerCodConfig> }) | null
   >();
   if (!partner) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
+  // 2a. Only options this shop offers; binding without a type gets the shop's first binding type
+  quoteFiles.forEach((f, i) => {
+    const allowed = isOptionAllowed(partner, { ...f, perSheet: input.files[i].perSheet });
+    if (!allowed.ok) throw new CheckoutError(`"${f.name}": ${allowed.reason}`);
+    if (f.service === 'binding' && !f.bindingType) f.bindingType = defaultBindingType(partner);
+  });
   const rawP = (partner.pricing ?? {}) as any;
   const partnerPricing = {
     perPageBW: typeof rawP.perPageBW === 'number'
@@ -266,7 +283,8 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     const colorPages = f.color === 'mixed' ? normaliseColorPages(f.colorPages, receipts[i].pages) : [];
     const colorSet = new Set(colorPages);
     const bwPages = f.color === 'mixed' ? Array.from({ length: receipts[i].pages }, (_, k) => k + 1).filter((p) => !colorSet.has(p)) : [];
-    return { pageSize: f.pageSize, color: f.color, sided: f.sided, copies: f.copies, pageColors: f.color === 'mixed' ? { colorPages, bwPages } : undefined };
+    const q = quoteFiles[i];
+    return { pageSize: f.pageSize, color: f.color, sided: f.sided, copies: f.copies, pageColors: f.color === 'mixed' ? { colorPages, bwPages } : undefined, product: q.product, bindingType: q.bindingType, lamination: q.lamination, plasticFile: q.plasticFile, perSheet: f.perSheet };
   });
   const names = receipts.map((r) => r.name);
   const urls = receipts.map((r) => r.url);

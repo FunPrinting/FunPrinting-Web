@@ -14,13 +14,30 @@
  *   + binding × copies when binding is chosen; rounded up to the rupee.
  * The order page shows the same numbers (src/lib/order/files.ts estimateAtShop). Then delivery is
  * added, and the processing fee is added on top (see money.ts).
+ *
+ * Rates come from the shop's matrix (pricing.printing.<size>.<mode>.<sided>); the formula above
+ * is only the fallback for old shops with flat perPageBW/perPageColor. Also priced here:
+ * - Legal: pricing.printing.legal, else the shop's A4 rate, else flat × 1, else the default;
+ * - binding: the chosen bindingType's price (without one, the old pick: spiral, staple, perfect);
+ * - lamination: per laminated sheet × copies, A4 rate for A4, A3 rate for A3 and Legal
+ *   (single-sided: one sheet per page; double-sided: one sheet per two pages);
+ * - plastic file: pricing.plasticFiles per copy;
+ * - photo products (passport_photo, id_card_copy, mini_prints): pricing.photo.<sheet> × copies,
+ *   where copies is the number of sheets.
+ * A rate that is set but null, NaN or negative is a QuoteError (before, null made pages free).
+ * Which options a shop offers at all is checked separately (src/lib/catalog.ts isOptionAllowed).
  */
 import { rupeesToPaise } from '@/lib/payments/money';
 
-export type PageSize = 'A4' | 'A3';
+export type PageSize = 'A4' | 'A3' | 'Legal';
 export type ColorMode = 'color' | 'bw' | 'mixed';
 export type Sided = 'single' | 'double';
 export type ServiceOption = 'binding' | 'file' | 'service';
+export type BindingType = 'spiral' | 'perfect' | 'staple';
+/** Products a file can be ordered as (src/lib/catalog.ts). Finishing products are options instead. */
+export type PhotoProductId = 'passport_photo' | 'id_card_copy' | 'mini_prints';
+export type PrintProductId = 'print_a4' | 'print_a3' | 'print_legal';
+export type FileProductId = PrintProductId | PhotoProductId;
 
 export interface QuoteFile {
   name: string;
@@ -31,6 +48,11 @@ export interface QuoteFile {
   copies: number;
   colorPages?: number[]; // 1-based page numbers printed in colour (mixed mode)
   service?: ServiceOption;
+  bindingType?: BindingType; // with service 'binding'
+  lamination?: boolean;
+  plasticFile?: boolean;
+  /** Defaults to the print product for pageSize. Photo products charge copies × sheet price. */
+  product?: FileProductId;
 }
 
 export interface PrintModePricing {
@@ -65,6 +87,12 @@ export interface PartnerPricing {
     color?: number;
   };
   plasticFiles?: number;
+  /** Per sheet. Shops without these fields get DEFAULT_PHOTO_PRICING. */
+  photo?: {
+    passportSheet?: number;
+    idCardSheet?: number;
+    miniPrintSheet?: number;
+  };
   customServices?: Array<{
     name: string;
     price: number;
@@ -103,6 +131,28 @@ export class QuoteError extends Error {
 
 export const MAX_COPIES = 100;
 
+/**
+ * Starting prices for photo products, per sheet. These are only defaults: each shop owner
+ * can change them in their pricing (pricing.photo).
+ */
+export const DEFAULT_PHOTO_PRICING = { passportSheet: 50, idCardSheet: 10, miniPrintSheet: 15 } as const;
+export const PHOTO_SHEET_KEY: Record<PhotoProductId, keyof typeof DEFAULT_PHOTO_PRICING> = {
+  passport_photo: 'passportSheet',
+  id_card_copy: 'idCardSheet',
+  mini_prints: 'miniPrintSheet',
+};
+const PHOTO_LABEL: Record<PhotoProductId, string> = { passport_photo: 'Passport photos', id_card_copy: 'ID card copies', mini_prints: 'Mini prints' };
+export const PRINT_PRODUCT_SIZE: Record<PrintProductId, PageSize> = { print_a4: 'A4', print_a3: 'A3', print_legal: 'Legal' };
+export function isPhotoProduct(id: unknown): id is PhotoProductId {
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(PHOTO_SHEET_KEY, id);
+}
+export function isPrintProduct(id: unknown): id is PrintProductId {
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(PRINT_PRODUCT_SIZE, id);
+}
+export function printProductFor(size: PageSize): PrintProductId {
+  return size === 'A3' ? 'print_a3' : size === 'Legal' ? 'print_legal' : 'print_a4';
+}
+
 /** Rates used when a shop has not set its own (same as the order page). */
 export const DEFAULT_PARTNER_PRICING: PartnerPricing = {
   printing: {
@@ -138,6 +188,7 @@ export const DEFAULT_PARTNER_PRICING: PartnerPricing = {
     color: 10,
   },
   plasticFiles: 10,
+  photo: { ...DEFAULT_PHOTO_PRICING },
 };
 
 /** Normalize either categorized or legacy partner pricing into standard rates. */
@@ -159,7 +210,7 @@ export function normaliseColorPages(colorPages: unknown, pages: number): number[
 function validate(file: QuoteFile, index: number): void {
   const where = `File ${index + 1}`;
   if (!Number.isInteger(file.pages) || file.pages < 1) throw new QuoteError(`${where}: invalid page count`);
-  if (file.pageSize !== 'A4' && file.pageSize !== 'A3') throw new QuoteError(`${where}: page size must be A4 or A3`);
+  if (file.pageSize !== 'A4' && file.pageSize !== 'A3' && file.pageSize !== 'Legal') throw new QuoteError(`${where}: page size must be A4, A3 or Legal`);
   if (!['color', 'bw', 'mixed'].includes(file.color)) throw new QuoteError(`${where}: invalid colour option`);
   if (file.sided !== 'single' && file.sided !== 'double') throw new QuoteError(`${where}: invalid sides option`);
   if (!Number.isInteger(file.copies) || file.copies < 1 || file.copies > MAX_COPIES) {
@@ -168,6 +219,78 @@ function validate(file: QuoteFile, index: number): void {
   if (file.service !== undefined && !['binding', 'file', 'service'].includes(file.service)) {
     throw new QuoteError(`${where}: invalid service option`);
   }
+  if (file.bindingType !== undefined) {
+    if (!['spiral', 'perfect', 'staple'].includes(file.bindingType)) throw new QuoteError(`${where}: invalid binding type`);
+    if (file.service !== 'binding') throw new QuoteError(`${where}: choose binding to pick a binding type`);
+  }
+  if (file.lamination !== undefined && typeof file.lamination !== 'boolean') throw new QuoteError(`${where}: invalid lamination option`);
+  if (file.plasticFile !== undefined && typeof file.plasticFile !== 'boolean') throw new QuoteError(`${where}: invalid plastic file option`);
+  if (file.product !== undefined) {
+    if (isPhotoProduct(file.product)) {
+      if (file.service === 'binding' || file.lamination || file.plasticFile) {
+        throw new QuoteError(`${where}: binding, lamination and plastic files are only for documents`);
+      }
+    } else if (isPrintProduct(file.product)) {
+      if (PRINT_PRODUCT_SIZE[file.product] !== file.pageSize) throw new QuoteError(`${where}: the product does not match the page size`);
+    } else {
+      throw new QuoteError(`${where}: invalid product`);
+    }
+  }
+}
+
+/** A rate the shop has set must be a finite, non-negative number (null is not "free"). */
+function rate(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new QuoteError(`This shop has an invalid ${what} price; please choose another shop`);
+  }
+  return value;
+}
+
+const SIZE_KEY: Record<PageSize, 'a4' | 'a3' | 'legal'> = { A4: 'a4', A3: 'a3', Legal: 'legal' };
+
+/** Per-page printing rate in rupees at this shop (see the header for the fallbacks). */
+export function printRate(p: PartnerPricing, pageSize: PageSize, mode: 'bw' | 'color', sided: Sided): number {
+  const key = SIZE_KEY[pageSize];
+  const modeKey = mode === 'color' ? 'color' : 'blackAndWhite';
+  const sidedKey = sided === 'double' ? 'doubleSided' : 'singleSided';
+  const what = `${pageSize} ${mode === 'color' ? 'colour' : 'B&W'} ${sided}-sided`;
+  const matrix = p.printing?.[key]?.[modeKey]?.[sidedKey];
+  if (matrix !== undefined) return rate(matrix, what);
+  if (key === 'legal') {
+    const a4 = p.printing?.a4?.[modeKey]?.[sidedKey];
+    if (a4 !== undefined) return rate(a4, what);
+  }
+  const flat = mode === 'color' ? p.perPageColor : p.perPageBW;
+  if (typeof flat === 'number') return rate(flat, what) * (key === 'a3' ? 2 : 1) * (sided === 'double' ? 1.5 : 1);
+  return DEFAULT_PARTNER_PRICING.printing![key]![modeKey][sidedKey];
+}
+
+/** Binding price per copy. Without a type, the old pick (spiral, then staple, then perfect). */
+export function bindingRate(p: PartnerPricing, type?: BindingType): number {
+  if (typeof p.binding === 'number') return rate(p.binding, 'binding');
+  const b = p.binding ?? undefined;
+  if (type) {
+    const v = b?.[type];
+    return v === undefined ? (DEFAULT_PARTNER_PRICING.binding as Record<BindingType, number>)[type] : rate(v, `${type} binding`);
+  }
+  return rate(b?.spiral ?? b?.staple ?? b?.perfect ?? 30, 'binding');
+}
+
+/** Lamination price per sheet: A4 rate for A4, A3 rate for A3 and Legal. */
+export function laminationRate(p: PartnerPricing, pageSize: PageSize): number {
+  const key = pageSize === 'A4' ? 'a4' : 'a3';
+  const v = p.lamination?.[key];
+  return v === undefined ? DEFAULT_PARTNER_PRICING.lamination![key]! : rate(v, `${key.toUpperCase()} lamination`);
+}
+
+export function plasticFileRate(p: PartnerPricing): number {
+  return p.plasticFiles === undefined ? DEFAULT_PARTNER_PRICING.plasticFiles! : rate(p.plasticFiles, 'plastic file');
+}
+
+export function photoSheetRate(p: PartnerPricing, product: PhotoProductId): number {
+  const key = PHOTO_SHEET_KEY[product];
+  const v = p.photo?.[key];
+  return v === undefined ? DEFAULT_PHOTO_PRICING[key] : rate(v, PHOTO_LABEL[product].toLowerCase());
 }
 
 function colourSplit(file: QuoteFile): { color: number; bw: number } {
@@ -177,44 +300,41 @@ function colourSplit(file: QuoteFile): { color: number; bw: number } {
   return { color, bw: file.pages - color };
 }
 
+function quotePhotoFile(file: QuoteFile, product: PhotoProductId, p: PartnerPricing): QuoteFileResult {
+  const sheets = file.copies;
+  const total = Math.ceil(photoSheetRate(p, product) * sheets);
+  return {
+    name: file.name,
+    pages: file.pages,
+    colorPageCount: file.pages,
+    bwPageCount: 0,
+    amount: rupeesToPaise(total),
+    lines: [{ label: `${PHOTO_LABEL[product]} × ${sheets} ${sheets === 1 ? 'sheet' : 'sheets'}`, amount: rupeesToPaise(total) }],
+  };
+}
+
 function quotePartnerFile(file: QuoteFile, p: PartnerPricing): QuoteFileResult {
+  if (isPhotoProduct(file.product)) return quotePhotoFile(file, file.product, p);
   const split = colourSplit(file);
-  const size = (file.pageSize === 'A3' ? 'a3' : 'a4') as 'a4' | 'a3';
-  const sided = (file.sided === 'double' ? 'doubleSided' : 'singleSided') as 'singleSided' | 'doubleSided';
-
-  // Explicit rate lookup: directly from the shop's matrix, or standard rate defaults (NO multipliers)
-  let bwRate: number;
-  let colorRate: number;
-
-  if (p.printing?.[size]?.blackAndWhite?.[sided] !== undefined) {
-    bwRate = p.printing[size]!.blackAndWhite[sided];
-  } else if (typeof p.perPageBW === 'number') {
-    bwRate = p.perPageBW * (size === 'a3' ? 2 : 1) * (sided === 'doubleSided' ? 1.5 : 1);
-  } else {
-    bwRate = DEFAULT_PARTNER_PRICING.printing![size]!.blackAndWhite[sided];
-  }
-
-  if (p.printing?.[size]?.color?.[sided] !== undefined) {
-    colorRate = p.printing[size]!.color[sided];
-  } else if (typeof p.perPageColor === 'number') {
-    colorRate = p.perPageColor * (size === 'a3' ? 2 : 1) * (sided === 'doubleSided' ? 1.5 : 1);
-  } else {
-    colorRate = DEFAULT_PARTNER_PRICING.printing![size]!.color[sided];
-  }
-
+  // Only the rates this file uses are looked up (and must be valid)
+  const bwRate = split.bw ? printRate(p, file.pageSize, 'bw', file.sided) : 0;
+  const colorRate = split.color ? printRate(p, file.pageSize, 'color', file.sided) : 0;
   const printing = (split.color * colorRate + split.bw * bwRate) * file.copies;
-
   let binding = 0;
   if (file.service === 'binding') {
-    const bindingRate = typeof p.binding === 'number'
-      ? p.binding
-      : (p.binding?.spiral ?? p.binding?.staple ?? p.binding?.perfect ?? 30);
-    binding = bindingRate * file.copies;
+    binding = bindingRate(p, file.bindingType) * file.copies;
   }
-
-  const totalRupees = Math.ceil(printing + binding);
-  const lines: QuoteLine[] = [{ label: 'Printing', amount: rupeesToPaise(Math.ceil(printing + binding) - binding) }];
-  if (binding) lines.push({ label: `Binding × ${file.copies}`, amount: rupeesToPaise(binding) });
+  let lamination = 0;
+  const sheets = file.sided === 'double' ? Math.ceil(file.pages / 2) : file.pages;
+  if (file.lamination) lamination = laminationRate(p, file.pageSize) * sheets * file.copies;
+  let plasticFile = 0;
+  if (file.plasticFile) plasticFile = plasticFileRate(p) * file.copies;
+  const extras = binding + lamination + plasticFile;
+  const totalRupees = Math.ceil(printing + extras);
+  const lines: QuoteLine[] = [{ label: 'Printing', amount: rupeesToPaise(totalRupees - extras) }];
+  if (binding) lines.push({ label: `${file.bindingType ? `${file.bindingType[0].toUpperCase()}${file.bindingType.slice(1)} binding` : 'Binding'} × ${file.copies}`, amount: rupeesToPaise(binding) });
+  if (lamination) lines.push({ label: `Lamination × ${sheets * file.copies} ${sheets * file.copies === 1 ? 'sheet' : 'sheets'}`, amount: rupeesToPaise(lamination) });
+  if (plasticFile) lines.push({ label: `Plastic file × ${file.copies}`, amount: rupeesToPaise(plasticFile) });
   return { name: file.name, pages: file.pages, colorPageCount: split.color, bwPageCount: split.bw, amount: rupeesToPaise(totalRupees), lines };
 }
 
@@ -244,8 +364,8 @@ export function quotePrintOrder(input: {
   return { files, delivery, subtotal: files.reduce((s, f) => s + f.amount, 0) + delivery };
 }
 
-/** Parcel weight in kg, matching the order page: 5 g per A4 page (10 g A3) + 10 g packaging. */
+/** Parcel weight in kg, matching the order page: 5 g per A4 page (10 g A3, 6 g Legal) + 10 g packaging. */
 export function parcelWeightKg(files: Pick<QuoteFile, 'pages' | 'copies' | 'pageSize'>[]): number {
-  const grams = files.reduce((sum, f) => sum + f.pages * f.copies * (f.pageSize === 'A3' ? 10 : 5), 0) + 10;
+  const grams = files.reduce((sum, f) => sum + f.pages * f.copies * (f.pageSize === 'A3' ? 10 : f.pageSize === 'Legal' ? 6 : 5), 0) + 10;
   return Math.max(0.1, Math.round(grams / 10) / 100);
 }
