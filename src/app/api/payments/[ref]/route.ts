@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse, after } from 'next/server';
-import { getSessionUser, isAdminSession } from '@/lib/authz';
+import { requireUser, isAdminSession } from '@/lib/authz';
 import { withRequestLogger } from '@/lib/logger';
 import connectDB from '@/lib/mongodb';
 import Payment, { type IPayment } from '@/models/Payment';
+import Order from '@/models/Order';
 import { syncPaymentFromRazorpay } from '@/lib/payments/reconcile';
 import { runFulfilment } from '@/lib/payments/fulfil';
 
@@ -19,8 +20,8 @@ const lastSync = new Map<string, number>();
  * status page updates even if the webhook is delayed.
  */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ ref: string }> }) {
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 });
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return user;
   const { ref } = await params;
   if (!/^[A-Za-z0-9_-]{4,40}$/.test(ref)) return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
   const log = withRequestLogger(request, { referenceId: ref });
@@ -71,6 +72,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     after(() => runFulfilment(referenceId).then(() => undefined).catch((error) => log.error({ err: error }, 'fulfilment retry failed')));
   }
 
+  // Orders placed in a chat: the status page sends the customer back to that thread
+  const chatConversationId =
+    p.purpose === 'print_order' && p.orderId
+      ? (await Order.findOne({ orderId: p.orderId }).select('chatConversationId').lean<{ chatConversationId?: string } | null>())?.chatConversationId
+      : undefined;
   const linkUsable = p.status === 'created' && Boolean(p.razorpay.shortUrl) && new Date(p.expiresAt).getTime() > now;
   return NextResponse.json({
     success: true,
@@ -89,6 +95,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       expiresAt: p.expiresAt,
       paymentUrl: linkUsable ? p.razorpay.shortUrl : undefined,
       fulfilled: Boolean(p.fulfilment?.completedAt),
+      chatConversationId,
       needsReview: admin ? p.needsReview : undefined,
     },
   });

@@ -4,18 +4,22 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { Banknote, Bike, Building2, Check, Clock, Download, Laptop, Loader2, LocateFixed, Plus, RefreshCw, Smartphone, Trash2, Truck, UserX, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Banknote, Bike, Building2, Check, Clock, Download, Laptop, Loader2, Plus, Printer, RefreshCw, RotateCcw, Smartphone, Trash2, Truck, UserX, Wallet, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import PartnerDevices from '@/components/partner/PartnerDevices';
 import { PartnerChatDashboard } from '@/components/partner/PartnerChatDashboard';
 import { PartnerAiCard } from '@/components/partner/PartnerAiCard';
 import { PartnerCodCard } from '@/components/partner/PartnerCodCard';
 import { PartnerScheduleCard } from '@/components/partner/PartnerScheduleCard';
+import { PartnerShopsCard } from '@/components/partner/PartnerShopsCard';
 import type { ScheduleSlotTemplate } from '@/lib/scheduling';
 import { statusInfo } from '@/lib/orderStatus';
+import { isCodNoShowAllowed } from '@/lib/cod';
 import { fulfilmentOf, nextPartnerStatuses, PARTNER_STATUS_LABEL } from '@/lib/partnerOrderTransitions';
 import { orderPartnerShare } from '@/lib/payments/money';
 import { PARTNER_APP_RELEASES } from '@/lib/partnerApps';
 import { cn } from '@/lib/utils';
+import { mergeFoundAddress, type AddressFields } from '@/lib/maps/helpers';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -29,12 +33,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 
+const PinPicker = dynamic(() => import('@/components/maps/PinPicker'), { ssr: false, loading: () => <Skeleton className="h-[360px] w-full rounded-xl" /> });
+
 type Partner = any;
 type PartnerOrder = any;
 
 const RELEASES = PARTNER_APP_RELEASES;
 
 const TONE = { neutral: 'bg-muted text-muted-foreground', primary: 'bg-accent text-accent-foreground', success: 'bg-success/10 text-success', warning: 'bg-warning/10 text-warning', danger: 'bg-destructive/10 text-destructive' };
+
+/** Failed, flagged, or taken by a device that stopped reporting. */
+const isProblem = (job?: PartnerOrder['job']) =>
+  Boolean(job) &&
+  job.status !== 'cancelled' &&
+  (job.status === 'failed' || Boolean(job.needsAttention) || (['claimed', 'printing'].includes(job.status) && job.leaseUntil && new Date(job.leaseUntil).getTime() < Date.now()));
 
 const rupees = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -50,24 +62,14 @@ async function saveProfile(patch: Record<string, unknown>) {
 function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
   const [form, setForm] = useState({ businessName: '', street: '', city: '', state: '', zipCode: '', razorpayAccountId: '' });
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [locating, setLocating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoAddress, setAutoAddress] = useState<Partial<AddressFields>>({});
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
-
-  const locate = () => {
-    if (!navigator.geolocation) return toast.error('Your browser can’t share its location. Try another browser.');
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        toast.error('Allow location access so customers nearby can find your shop.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  /** Pin dropped or address picked: fill the address fields the user has not typed themselves. */
+  const fillAddress = (found: Partial<AddressFields>) => {
+    const { fields, auto } = mergeFoundAddress(form, found, autoAddress);
+    setForm((f) => ({ ...f, ...fields }));
+    setAutoAddress(auto);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -113,15 +115,8 @@ function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
           </div>
           <div className="space-y-2">
             <Label>Location on the map</Label>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="button" variant="outline" onClick={locate} disabled={locating}>
-                {locating ? <Loader2 className="animate-spin" /> : <LocateFixed />}
-                {coords ? 'Update location' : 'Use my current location'}
-              </Button>
-              <span className="text-sm text-muted-foreground">
-                {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : 'Do this from inside your shop. You can fine-tune it later in the Partner app.'}
-              </span>
-            </div>
+            <p className="text-sm text-muted-foreground">Search your shop’s address, use your location from inside the shop, or drag the pin onto your door. The address fields above fill in from the pin.</p>
+            <PinPicker idPrefix="onboarding-pin" value={coords} onChange={setCoords} onAddress={fillAddress} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="acc">Razorpay linked account ID <span className="font-normal text-muted-foreground">(optional)</span></Label>
@@ -149,6 +144,10 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
   const [noShowTarget, setNoShowTarget] = useState<PartnerOrder | null>(null);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
+  const [cancelTarget, setCancelTarget] = useState<PartnerOrder | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [reprintTarget, setReprintTarget] = useState<PartnerOrder | null>(null);
+  const problems = orders.filter((o) => isProblem(o.job) && !['cancelled', 'refunded'].includes(o.status));
   const toApproveCod = orders.filter((o) => o.paymentMethod === 'cod' && o.status === 'pending_cod_approval');
   const toAccept = orders.filter((o) => o.job?.status === 'pending_acceptance');
   const shown = filter === 'all' ? orders : orders.filter((o) => !['completed', 'delivered', 'cancelled', 'refunded', 'pending_payment'].includes(o.status));
@@ -189,6 +188,29 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
     setOrders(orders.map((o) => (o.orderId === order.orderId ? { ...o, status: action === 'reject' ? 'cancelled' : o.status, job: { ...o.job, status: action === 'accept' ? 'queued' : 'cancelled' } } : o)));
   };
 
+  /** Shop order control: retry / print again / cancel / dismiss (same route as the apps). */
+  const controlAction = async (order: PartnerOrder, action: 'retry' | 'reprint' | 'cancel' | 'dismiss_attention', why?: string) => {
+    setBusy(order.orderId);
+    const res = await fetch(`/api/partner/v1/jobs/${encodeURIComponent(order.job.jobId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(why ? { action, reason: why } : { action }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setBusy(null);
+    if (!res.ok || !data.success) return toast.error(data.error || 'That didn’t work. Reload and try again.');
+    toast.success(
+      action === 'retry'
+        ? `Order #${order.orderId} sent to your printer again.`
+        : action === 'reprint'
+          ? `Order #${order.orderId} queued to print again.`
+          : action === 'cancel'
+            ? data.refundId || data.refundPending ? `Order #${order.orderId} cancelled. The customer is refunded.` : `Order #${order.orderId} cancelled.`
+            : 'Marked as handled.'
+    );
+    reload();
+  };
+
   const move = async (order: PartnerOrder, status: string, handoverCode?: string, cashCollected?: boolean) => {
     // Shop delivery: ask for the customer's code first
     if (status === 'delivered' && fulfilmentOf(order) === 'shop' && handoverCode === undefined) {
@@ -197,7 +219,7 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
       setHandover(order);
       return;
     }
-    // Unpaid COD pickup: confirm cash collected (or remind customer to scan QR)
+    // Unpaid COD pickup: the shop must confirm the cash was received
     if (status === 'completed' && order.paymentMethod === 'cod' && order.paymentStatus !== 'completed' && !cashCollected) {
       setCashConfirm(order);
       return;
@@ -257,6 +279,47 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
                 </div>
               </div>
             ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {problems.length ? (
+        <Card className="border-destructive/40">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><AlertTriangle className="size-5 text-destructive" aria-hidden />Problems</CardTitle>
+            <CardDescription>Prints that failed or stopped. Check the printer, then send them again, or cancel and refund the customer.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {problems.map((o) => {
+              const printed = o.job.status === 'printed';
+              const stuck = ['claimed', 'printing'].includes(o.job.status);
+              return (
+                <div key={o.orderId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+                  <div className="min-w-0">
+                    <p className="font-mono text-sm font-semibold">#{o.orderId}</p>
+                    <p className="truncate text-sm text-muted-foreground">
+                      {o.originalFileName || o.originalFileNames?.[0] || 'Document'} · {o.job.status === 'failed' ? `Failed${o.job.failureCount > 1 ? ` ${o.job.failureCount} times` : ''}` : stuck ? 'The device stopped reporting' : 'Needs a look'}
+                    </p>
+                    {o.job.lastError || o.job.needsAttention ? (
+                      <p className="truncate text-xs text-destructive">{o.job.lastError || o.job.needsAttention}</p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {o.job.needsAttention ? (
+                      <Button variant="ghost" size="sm" onClick={() => controlAction(o, 'dismiss_attention')} disabled={busy === o.orderId}><Check />Handled</Button>
+                    ) : null}
+                    {printed ? null : (
+                      <Button variant="outline" size="sm" onClick={() => { setCancelReason(''); setCancelTarget(o); }} disabled={busy === o.orderId}><X />Cancel &amp; refund</Button>
+                    )}
+                    {printed ? (
+                      <Button size="sm" onClick={() => setReprintTarget(o)} disabled={busy === o.orderId}><Printer />Print again</Button>
+                    ) : (
+                      <Button size="sm" onClick={() => controlAction(o, 'retry')} disabled={busy === o.orderId}>{busy === o.orderId ? <Loader2 className="animate-spin" /> : <RotateCcw />}Retry</Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </CardContent>
         </Card>
       ) : null}
@@ -368,7 +431,12 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
                               <SelectContent>{next.map((s) => <SelectItem key={s} value={s}>{PARTNER_STATUS_LABEL[s] || s}</SelectItem>)}</SelectContent>
                             </Select>
                           ) : <span className="text-xs text-muted-foreground">—</span>}
-                          {o.paymentMethod === 'cod' && o.paymentStatus !== 'completed' && !['cancelled', 'completed', 'pending_cod_approval'].includes(o.status) ? (
+                          {o.job?.status === 'printed' && !['cancelled', 'refunded'].includes(o.status) ? (
+                            <Button size="sm" variant="ghost" onClick={() => setReprintTarget(o)} disabled={busy === o.orderId} title="Send this order to your printer again">
+                              <Printer className="size-3.5" />Print again
+                            </Button>
+                          ) : null}
+                          {isCodNoShowAllowed(o) ? (
                             <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setNoShowTarget(o)} disabled={busy === o.orderId} title="Mark customer no-show & block future COD">
                               <UserX className="size-3.5" />No-show
                             </Button>
@@ -403,6 +471,42 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
         </DialogContent>
       </Dialog>
 
+      <Dialog open={Boolean(cancelTarget)} onOpenChange={(o) => !o && setCancelTarget(null)}>
+        <DialogContent>
+          <form onSubmit={async (e) => { e.preventDefault(); const o = cancelTarget; if (!o || cancelReason.trim().length < 3) return; setCancelTarget(null); await controlAction(o, 'cancel', cancelReason.trim()); }}>
+            <DialogHeader>
+              <DialogTitle>Cancel order #{cancelTarget?.orderId}?</DialogTitle>
+              <DialogDescription>
+                {cancelTarget?.paymentMethod === 'cod' ? 'The order is cancelled. No cash has to be returned unless you collected it.' : 'The customer is refunded in full and sees your reason.'} This can’t be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="my-4 space-y-2">
+              <Label htmlFor="cancel-reason">Reason (shown to the customer)</Label>
+              <Input id="cancel-reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} minLength={3} maxLength={200} required placeholder="e.g. Printer broken, can’t print today" autoFocus />
+            </div>
+            <DialogFooter>
+              <DialogClose asChild><Button type="button" variant="outline">Keep order</Button></DialogClose>
+              <Button type="submit" variant="destructive" disabled={cancelReason.trim().length < 3}>Cancel &amp; refund</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(reprintTarget)} onOpenChange={(o) => !o && setReprintTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Print order #{reprintTarget?.orderId} again?</DialogTitle>
+            <DialogDescription>
+              It goes back to your print queue and prints once more. Every reprint is logged{reprintTarget?.job?.reprintCount ? ` (printed again ${reprintTarget.job.reprintCount} time${reprintTarget.job.reprintCount === 1 ? '' : 's'} so far)` : ''}.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+            <Button onClick={async () => { const o = reprintTarget; setReprintTarget(null); if (o) await controlAction(o, 'reprint'); }}><Printer />Print again</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={Boolean(handover)} onOpenChange={(o) => !o && setHandover(null)}>
         <DialogContent>
           <form onSubmit={(e) => { e.preventDefault(); if (handover) move(handover, 'delivered', code); }}>
@@ -428,7 +532,7 @@ function OrdersTab({ orders, setOrders, reload, loading }: { orders: PartnerOrde
           <DialogHeader>
             <DialogTitle>Confirm cash payment for #{cashConfirm?.orderId}</DialogTitle>
             <DialogDescription>
-              Ask the customer to scan the QR code on the Order Summary slip to auto-complete pickup, or confirm below that you received {rupees(cashConfirm?.amount || 0)} in cash.
+              Take {rupees(cashConfirm?.amount || 0)} in cash from the customer, then confirm below. The order is only marked paid and collected once you confirm.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -573,6 +677,7 @@ function ShopTab({ partner, setPartner }: { partner: Partner; setPartner: (p: Pa
 
   return (
     <div className="space-y-6">
+    <PartnerShopsCard partner={partner} />
     <DeliveryCard partner={partner} setPartner={setPartner} />
     <PartnerCodCard
       partner={partner}

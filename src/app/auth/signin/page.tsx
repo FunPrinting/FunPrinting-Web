@@ -12,6 +12,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
+/** Only same-site paths, so the sign-in page cannot be used to send people elsewhere. */
+function safeCallbackUrl(value: string | null): string | null {
+  if (!value || value.length > 2000) return null;
+  return /^\/(?![/\\])[^\\\s]*$/.test(value) ? value : null;
+}
+
 function SignInContent() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -22,6 +28,8 @@ function SignInContent() {
   const [isResending, setIsResending] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
+  // Set by pages that need sign-in first, e.g. the customer app sign-in (/customer/app-auth)
+  const callbackUrl = safeCallbackUrl(searchParams.get('callbackUrl'));
 
   useEffect(() => {
     const resetParam = searchParams.get('reset');
@@ -60,7 +68,10 @@ function SignInContent() {
       } else {
         // Get the updated session
         const session = await getSession();
-        if (session) {
+        if (session && callbackUrl) {
+          // Full load so the target page starts with the new session
+          window.location.assign(callbackUrl);
+        } else if (session) {
           // Check if profile is complete
           try {
             const profileCheck = await fetch('/api/user/check-profile-complete');
@@ -91,7 +102,7 @@ function SignInContent() {
 
     try {
       // Redirect to a page that will check profile completeness
-      await signIn('google', { callbackUrl: '/auth/check-profile' });
+      await signIn('google', { callbackUrl: callbackUrl || '/auth/check-profile' });
     } catch (error) {
       console.error('Google sign in error:', error);
       setError('Failed to sign in with Google');

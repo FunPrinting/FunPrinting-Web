@@ -29,7 +29,7 @@ function conflict(message: string) {
  * found before a new link is created.
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   const { id } = await params;
   const log = withRequestLogger(request, { orderId: id });

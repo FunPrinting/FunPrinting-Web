@@ -7,10 +7,10 @@ import { countPdfPages, DOC_MIME, DOCX_MIME, PDF_MIME } from './pageCount';
  * once, on the server:
  * - PDF: passed through unchanged.
  * - Word (.docx/.doc): converted with the document converter chain.
- * - Images: one page, the image fitted inside 6 mm margins on A4 or A3 (rotated to the
+ * - Images: one page, the image fitted inside 6 mm margins on A4, A3 or Legal (rotated to the
  *   page's orientation), at its own resolution, so nothing is resampled at the shop.
  */
-export const PAGE_SIZES = { A4: [595.28, 841.89], A3: [841.89, 1190.55] } as const;
+export const PAGE_SIZES = { A4: [595.28, 841.89], A3: [841.89, 1190.55], Legal: [612, 1008] } as const;
 export type PaperSize = keyof typeof PAGE_SIZES;
 const MARGIN = 17; // ~6 mm, inside every printer's unprintable edge
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
-import { getSessionUser } from '@/lib/authz';
+import { getCustomerUser } from '@/lib/authz';
 import { evaluateCodEligibility, type PartnerCodConfig } from '@/lib/cod';
 import Partner from '@/models/Partner';
 import User from '@/models/User';
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Shop not found' }, { status: 404 });
     }
 
-    const sessionUser = await getSessionUser();
+    const sessionUser = await getCustomerUser(request);
     const userDoc = sessionUser?.email
       ? await User.findOne({ email: sessionUser.email.toLowerCase() })
           .select('failedCodCount codBlocked')

@@ -7,6 +7,10 @@
  *   if (auth instanceof NextResponse) return auth;
  *   // auth is the SessionUser
  *
+ *   const user = await requireUser(request);   // customer routes
+ *   if (user instanceof NextResponse) return user;
+ *   // signed-in web session OR customer app `Authorization: Bearer <customer_access>`
+ *
  *   const partner = requirePartnerToken(request);
  *   if (partner instanceof NextResponse) return partner;
  *   // partner is { userId, partnerId, role }
@@ -14,6 +18,7 @@
 import { getServerSession } from 'next-auth';
 import { NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
+import { isOrderOwner, type OrderOwnerFields } from '@/lib/orderOwner';
 import { authOptions } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 
@@ -22,6 +27,10 @@ export interface SessionUser {
   email: string;
   role: string;
   name?: string | null;
+  /** Set when the user was authenticated by a customer app access token (unset: web session). */
+  authMethod?: 'customer_app';
+  /** CustomerDevice.deviceId, for customer app requests. */
+  deviceId?: string;
 }
 
 export interface PartnerTokenClaims {
@@ -61,9 +70,11 @@ export function isAdminEmail(email: string | null | undefined): boolean {
 }
 
 export function isAdminSession(
-  user: { role?: string | null; email?: string | null } | null | undefined
+  user: { role?: string | null; email?: string | null; authMethod?: string } | null | undefined
 ): boolean {
   if (!user) return false;
+  // The customer app never carries admin rights, even for an allowlisted email
+  if (user.authMethod === 'customer_app') return false;
   return user.role === 'admin' || isAdminEmail(user.email);
 }
 
@@ -84,13 +95,75 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   };
 }
 
+/** The raw `Authorization` header of the request, or of the current route request when none is passed. */
+async function authorizationHeader(request?: Request | null): Promise<string | null> {
+  if (request) return request.headers.get('authorization');
+  try {
+    const { headers } = await import('next/headers');
+    return (await headers()).get('authorization');
+  } catch {
+    return null; // outside a request scope (scripts, tests)
+  }
+}
+
+function bearerOf(header: string | null): string | null {
+  const match = (header || '').match(/^Bearer\s+(\S+)\s*$/i);
+  return match ? match[1] : null;
+}
+
+function unverifiedTyp(token: string): unknown {
+  try {
+    return (jwt.decode(token) as { typ?: unknown } | null)?.typ;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True if the request carries a bearer token that claims to be a customer app token (unverified; for routing only). */
+export function hasCustomerBearer(request: Request): boolean {
+  const token = bearerOf(request.headers.get('authorization'));
+  return Boolean(token && unverifiedTyp(token) === 'customer_access');
+}
+
 /**
- * Requires a signed-in user. Returns the user or a 401 response.
+ * Verifies a customer app access token (src/lib/customerAuth): signature with
+ * CUSTOMER_JWT_SECRET, typ, audience, expiry, and that the device is not revoked.
+ * Partner tokens and any other JWT are refused.
  */
-export async function requireUser(): Promise<SessionUser | NextResponse> {
+async function customerFromBearer(token: string): Promise<SessionUser | NextResponse> {
+  if (unverifiedTyp(token) !== 'customer_access') return unauthorized('Invalid or expired token');
+  const { verifyCustomerAccessToken, isCustomerDeviceActive, CustomerAuthError } = await import('@/lib/customerAuth/service');
+  try {
+    const claims = verifyCustomerAccessToken(token);
+    if (!(await isCustomerDeviceActive(claims.deviceId, claims.userId))) return unauthorized('This device has been signed out');
+    return { id: claims.userId, email: claims.email, role: 'customer', name: claims.name || null, authMethod: 'customer_app', deviceId: claims.deviceId };
+  } catch (error) {
+    if (error instanceof CustomerAuthError && error.status === 500) {
+      return NextResponse.json({ success: false, error: 'Server misconfiguration' }, { status: 500 });
+    }
+    if (error instanceof CustomerAuthError) return unauthorized('Invalid or expired token');
+    throw error;
+  }
+}
+
+/**
+ * Requires a signed-in customer: the NextAuth session, or `Authorization: Bearer
+ * <customer_access>` from the customer app. A bearer token, when sent, must be valid; the
+ * session is not used as a fallback. Pass the request so the header can be read (without
+ * it, the current route request's headers are used). Returns the user or a 401 response.
+ */
+export async function requireUser(request?: Request | null): Promise<SessionUser | NextResponse> {
+  const token = bearerOf(await authorizationHeader(request));
+  if (token) return customerFromBearer(token);
   const user = await getSessionUser();
   if (!user) return unauthorized('Authentication required');
   return user;
+}
+
+/** Like requireUser, for routes where signing in is optional: null when signed out or the token is invalid. */
+export async function getCustomerUser(request?: Request | null): Promise<SessionUser | null> {
+  const user = await requireUser(request).catch(() => null);
+  return user instanceof NextResponse ? null : user;
 }
 
 /**
@@ -126,6 +199,8 @@ export function requirePartnerToken(
   } catch {
     return unauthorized('Invalid token');
   }
+  // Customer app tokens are never partner tokens
+  if (typ === 'customer_access') return unauthorized('Invalid token type');
   const isAccess = typ === 'partner_access';
   const secret = isAccess ? process.env.PARTNER_JWT_SECRET : process.env.NEXTAUTH_SECRET;
   if (!secret) {
@@ -152,17 +227,16 @@ export function requirePartnerToken(
 }
 
 /**
- * True if the session user may view this order: admin, or the order's customer
- * (orders store the owner as customerInfo.email; there is no userId on Order).
+ * True if the session user may view this order: admin, or the account that placed it
+ * (Order.userId, falling back to customerInfo.email for older orders; see lib/orderOwner).
  */
 export function canAccessOrder(
   user: SessionUser | null | undefined,
-  order: { customerInfo?: { email?: string | null } | null } | null | undefined
+  order: OrderOwnerFields | null | undefined
 ): boolean {
   if (!user || !order) return false;
   if (isAdminSession(user)) return true;
-  const ownerEmail = order.customerInfo?.email?.trim().toLowerCase();
-  return Boolean(ownerEmail && ownerEmail === user.email.toLowerCase());
+  return isOrderOwner(user, order);
 }
 
 /**

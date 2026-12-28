@@ -5,10 +5,10 @@
  * Prices shown on the page use quotePrintOrder, the same function checkout charges
  * with, so the estimate only differs when the server's page count differs.
  */
-import { parcelWeightKg, quotePrintOrder, type PartnerPricing, type QuoteFile } from '@/lib/payments/quote';
+import { parcelWeightKg, quotePrintOrder, type BindingType, type FileProductId, type PartnerPricing, type QuoteFile } from '@/lib/payments/quote';
 import { withProcessingFee } from '@/lib/payments/money';
 
-export type PageSize = 'A4' | 'A3';
+export type PageSize = 'A4' | 'A3' | 'Legal';
 export type ColorMode = 'bw' | 'color' | 'mixed';
 export type Sided = 'single' | 'double';
 /** 'service' = no finishing. Only binding costs extra (the shop's binding price). */
@@ -22,6 +22,12 @@ export interface PrintOptions {
   /** Mixed colour: what the customer typed, e.g. "1-3, 7". */
   colorInput: string;
   finishing: Finishing;
+  /** Catalogue options (src/lib/catalog.ts); checkout refuses ones the shop does not offer. */
+  product?: FileProductId;
+  bindingType?: BindingType;
+  lamination?: boolean;
+  plasticFile?: boolean;
+  perSheet?: number;
 }
 
 export interface OrderFile extends PrintOptions {
@@ -110,6 +116,10 @@ export function toQuoteFile(f: OrderFile): QuoteFile {
     copies: Math.min(MAX_COPIES, Math.max(1, Math.round(f.copies) || 1)),
     colorPages: f.color === 'mixed' ? colorPagesOf(f) : undefined,
     service: f.finishing,
+    bindingType: f.finishing === 'binding' ? f.bindingType : undefined,
+    lamination: f.lamination || undefined,
+    plasticFile: f.plasticFile || undefined,
+    product: f.product,
   };
 }
 
@@ -135,7 +145,8 @@ export function parcelWeight(files: OrderFile[]): number {
 
 export function describeOptions(f: PrintOptions): string {
   const color = f.color === 'color' ? 'Colour' : f.color === 'mixed' ? 'Mixed colour' : 'B&W';
-  const finishing = f.finishing === 'binding' ? ' · Binding' : f.finishing === 'file' ? ' · File folder' : '';
+  const binding = f.bindingType === 'perfect' ? 'Perfect binding' : f.bindingType === 'staple' ? 'Stapled' : f.bindingType === 'spiral' ? 'Spiral binding' : 'Binding';
+  const finishing = (f.finishing === 'binding' ? ` · ${binding}` : f.finishing === 'file' ? ' · File folder' : '') + (f.lamination ? ' · Laminated' : '') + (f.plasticFile ? ' · Plastic file' : '');
   return `${f.pageSize} · ${color} · ${f.sided === 'double' ? 'Double-sided' : 'Single-sided'} · ${f.copies} ${f.copies === 1 ? 'copy' : 'copies'}${finishing}`;
 }
 

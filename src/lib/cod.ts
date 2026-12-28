@@ -108,3 +108,11 @@ export function isCodCashPending(order: { paymentMethod?: string | null; payment
   return order.paymentMethod === 'cod' && order.paymentStatus !== 'completed';
 }
 
+
+/** Order statuses in which a COD order is waiting at the shop to be collected. */
+export const COD_PICKUP_READY_STATUSES: readonly string[] = ['printed', 'ready_for_pickup'];
+
+/** A COD no-show (which penalises the customer) needs the prints ready and the cash still unpaid. */
+export function isCodNoShowAllowed(order: { paymentMethod?: string | null; paymentStatus?: string | null; status?: string | null }): boolean {
+  return isCodCashPending(order) && COD_PICKUP_READY_STATUSES.includes(String(order.status));
+}

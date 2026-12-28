@@ -148,3 +148,45 @@ export async function checkRateLimit(
         return null;
     }
 }
+
+/**
+ * Rate limiter for photo sheet rendering (POST /api/photo-sheet), keyed per signed-in user
+ * Allows 20 renders per 10 minutes (each one decodes up to 6 large photos)
+ */
+export const photoSheetRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '10 m'),
+    prefix: 'ratelimit:photo-sheet',
+    analytics: false,
+});
+
+/**
+ * Rate limiter for customer app sign-in (POST /api/customer/device-auth/{code,token,refresh}),
+ * keyed per endpoint and IP. 60 requests per 10 minutes: refresh runs about every 15 minutes
+ * per phone, and many phones can share one mobile-carrier IP.
+ */
+export const customerDeviceAuthRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(60, '10 m'),
+    prefix: 'ratelimit:customer-device-auth',
+    analytics: false,
+});
+
+/**
+ * Rate limiters for address search and pin → address (GET /api/geo/geocode, /api/geo/reverse-geocode),
+ * keyed per signed-in app user or per IP (src/lib/geo/caller.ts). Searches run on submit only;
+ * reverse lookups follow pin drops, so they get a little more room.
+ */
+export const geocodeRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '60 s'),
+    prefix: 'ratelimit:geo-geocode',
+    analytics: false,
+});
+
+export const reverseGeocodeRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(30, '60 s'),
+    prefix: 'ratelimit:geo-reverse',
+    analytics: false,
+});

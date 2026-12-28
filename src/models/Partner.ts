@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import type { ScheduleSlotTemplate } from '@/lib/scheduling';
+import { defaultServicesOffered } from '@/lib/catalog';
+import { DEFAULT_PHOTO_PRICING } from '@/lib/payments/quote';
 
 export interface IPartner {
   _id: string;
@@ -60,6 +62,12 @@ export interface IPartner {
     delivery: {
       enabled: boolean;
     };
+    /** Photo products (src/lib/catalog.ts). Missing on old shops: all off. */
+    photo?: {
+      passport: boolean;
+      idCard: boolean;
+      miniPrints: boolean;
+    };
     customServices: Array<{
       name: string;
       enabled: boolean;
@@ -100,6 +108,11 @@ export interface IPartner {
       color: number; // per page
     };
     plasticFiles?: number; // per item
+    photo?: {
+      passportSheet: number; // per sheet
+      idCardSheet: number; // per sheet
+      miniPrintSheet: number; // per sheet
+    };
     customServices?: Array<{
       name: string;
       price: number;
@@ -180,16 +193,8 @@ const partnerSchema = new mongoose.Schema<IPartner>({
   },
   servicesOffered: {
     type: mongoose.Schema.Types.Mixed,
-    default: () => ({
-      printing: { enabled: true, maxPaperSize: 'a4', supportsColor: true, supportsBlackAndWhite: true, supportsDoubleSided: false },
-      binding: { enabled: false, types: { spiral: false, perfect: false, staple: false } },
-      lamination: { enabled: false, maxSize: 'a4' },
-      scanning: { enabled: false },
-      photocopying: { enabled: false, supportsColor: false },
-      plasticFiles: { enabled: false },
-      delivery: { enabled: false },
-      customServices: [],
-    }),
+    // Printing on (A4, colour and B&W, single-sided); everything else, photo products included, off
+    default: defaultServicesOffered,
   },
   pricing: {
     printing: {
@@ -224,6 +229,12 @@ const partnerSchema = new mongoose.Schema<IPartner>({
       color: { type: Number, default: 10 },
     },
     plasticFiles: { type: Number, default: 10 },
+    // Starting prices only (DEFAULT_PHOTO_PRICING); each shop owner can change them
+    photo: {
+      passportSheet: { type: Number, default: DEFAULT_PHOTO_PRICING.passportSheet },
+      idCardSheet: { type: Number, default: DEFAULT_PHOTO_PRICING.idCardSheet },
+      miniPrintSheet: { type: Number, default: DEFAULT_PHOTO_PRICING.miniPrintSheet },
+    },
     customServices: [{
       name: { type: String },
       price: { type: Number, default: 0 },

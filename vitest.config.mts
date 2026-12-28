@@ -13,7 +13,9 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    env: { LOG_LEVEL: 'silent' },
+    // No test talks to real services: CI sets placeholder Upstash values for `next build`, which
+    // would make rate limiters and caches try the network and time out
+    env: { LOG_LEVEL: 'silent', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '' },
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     restoreMocks: true,
     unstubEnvs: true,

@@ -125,7 +125,7 @@ export function buildDeterministicGroundedReply(ctx: AiGroundContext, question: 
       parts.push(`Courier AWB: ${order.awbCode}.`);
     }
     if (order.paymentMethod === 'cod' && order.paymentStatus !== 'completed') {
-      parts.push(`Cash due on pickup: ₹${order.amount} (scan the printed Order Summary QR when collecting).`);
+      parts.push(`Cash due on pickup: ₹${order.amount} (pay at the counter when collecting; the shop confirms the payment).`);
     }
     if (latestBroadcast) {
       parts.push(`Latest pickup alert: "${latestBroadcast.message}"`);
@@ -143,7 +143,7 @@ export function buildDeterministicGroundedReply(ctx: AiGroundContext, question: 
       ? 'available at the main shop and external pickup points'
       : 'available at the main shop counter only (external pickup points require Razorpay)';
     const feeRule = shop.cod.cashFee > 0 ? ` with a ₹${shop.cod.cashFee} cash handling fee` : '';
-    return `${onlinePart} Cash on Pickup is ${pointRule} for orders up to ₹${shop.cod.maxOrderAmount}${feeRule}. Once approved by the shop in chat, pay cash and scan the printed Order Summary QR at collection.`;
+    return `${onlinePart} Cash on Pickup is ${pointRule} for orders up to ₹${shop.cod.maxOrderAmount}${feeRule}. Once approved by the shop in chat, pay cash at the counter when you collect and the shop confirms your payment.`;
   }
 
   // 4. Scheduling / pickup slots / timings

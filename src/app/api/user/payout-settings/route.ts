@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import User from '@/models/User';
-import { getCurrentUser } from '@/lib/templateAuth';
+import { requireUser } from '@/lib/authz';
 import bcrypt from 'bcryptjs';
 
 // Validate UPI ID format (basic validation)
@@ -25,15 +25,10 @@ const isValidAccountNumber = (acc?: string): boolean => {
   return /^\d{9,18}$/.test(acc);
 };
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser?.email) {
-      return NextResponse.json(
-        { success: false, error: 'Authentication required' },
-        { status: 401 }
-      );
-    }
+    const sessionUser = await requireUser(request);
+    if (sessionUser instanceof NextResponse) return sessionUser;
 
     await connectDB();
     const user = await User.findOne({ email: sessionUser.email.toLowerCase() });
@@ -68,13 +63,8 @@ export async function GET() {
 
 export async function PUT(request: NextRequest) {
   try {
-    const sessionUser = await getCurrentUser();
-    if (!sessionUser?.email) {
-      return NextResponse.json(
-        { success: false, error: 'Authentication required' },
-        { status: 401 }
-      );
-    }
+    const sessionUser = await requireUser(request);
+    if (sessionUser instanceof NextResponse) return sessionUser;
 
     const body = await request.json();
     const { upiId, bankDetails, password } = body;

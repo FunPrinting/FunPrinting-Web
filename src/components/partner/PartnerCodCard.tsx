@@ -58,7 +58,7 @@ export function PartnerCodCard({
           Cash on Pickup (COD)
         </CardTitle>
         <CardDescription>
-          All online payments run through Razorpay. Turn on Cash on Pickup for cash-only customers; COD orders require your approval in chat before printing and QR handover verification.
+          All online payments run through Razorpay. Turn on Cash on Pickup for cash-only customers; COD orders require your approval in chat before printing, and you confirm the cash at pickup.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">

@@ -14,7 +14,11 @@ import { evaluateCodEligibility, type PartnerCodConfig } from '@/lib/cod';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { normalisePhoneInput } from '@/lib/phoneValidation';
 import { verifyUploadReceipt, type UploadReceipt } from '@/lib/uploads/receipt';
-import { DEFAULT_PARTNER_PRICING, normaliseColorPages, parcelWeightKg, quotePrintOrder, QuoteError, type QuoteFile } from '@/lib/payments/quote';
+import { checkoutPartnerPricing, normaliseColorPages, parcelWeightKg, quotePrintOrder, QuoteError, type QuoteFile } from '@/lib/payments/quote';
+import { defaultBindingType, isOptionAllowed, shopCatalogPartner } from '@/lib/catalog';
+import { findActiveShop, getShopsForPartner } from '@/lib/shops/service';
+import type { IShop } from '@/models/Shop';
+import type { PartnerForFirstShop } from '@/lib/shops/firstShop';
 import { assertChargeable, paiseToRupees, rupeesToPaise, withProcessingFee } from '@/lib/payments/money';
 import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/lib/payments/links';
 import type { SessionUser } from '@/lib/authz';
@@ -40,12 +44,18 @@ export const printCheckoutSchema = z.object({
     .array(
       z.object({
         receipt: z.string().min(10),
-        pageSize: z.enum(['A4', 'A3']),
+        pageSize: z.enum(['A4', 'A3', 'Legal']),
         color: z.enum(['color', 'bw', 'mixed']),
         sided: z.enum(['single', 'double']),
         copies: z.number().int().min(1).max(100),
         colorPages: z.array(z.number().int().positive()).max(2000).optional(),
         service: z.enum(['binding', 'file', 'service']).optional(),
+        // Catalogue options (src/lib/catalog.ts); the shop must offer each one
+        product: z.enum(['print_a4', 'print_a3', 'print_legal', 'passport_photo', 'id_card_copy', 'mini_prints']).optional(),
+        bindingType: z.enum(['spiral', 'perfect', 'staple']).optional(),
+        lamination: z.boolean().optional(),
+        plasticFile: z.boolean().optional(),
+        perSheet: z.number().int().min(1).max(48).optional(),
       })
     )
     .min(1, 'Add at least one file')
@@ -53,6 +63,8 @@ export const printCheckoutSchema = z.object({
   delivery: z.object({
     type: z.enum(['pickup', 'delivery']),
     partnerId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Choose a print shop'),
+    /** The partner's shop (src/models/Shop.ts). Optional: a partner with one active shop gets it. */
+    shopId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Choose a print shop').optional(),
     partnerDeliveryPoint: z.string().max(200).optional(),
     /** Courier tier id, or 'shop' for the shop's own delivery. */
     speed: z.enum(['standard', 'express', 'sameday', 'shop']).optional(),
@@ -100,11 +112,31 @@ function codCheckoutResult(order: { orderId: string; pricing?: { subtotal?: numb
 }
 
 /**
+ * The partner's shop that prints a checkout: the chosen one (must be active), or the
+ * partner's only active shop, or none (null) when the partner has several and none was
+ * chosen. Chat quotes use the same rule (src/lib/chatOrder/service.ts).
+ */
+export async function resolveCheckoutShop(partner: PartnerForFirstShop, shopId?: string): Promise<IShop | null> {
+  if (shopId) {
+    const shop = await findActiveShop(String(partner._id), shopId);
+    if (!shop) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
+    return shop;
+  }
+  const shops = await getShopsForPartner(String(partner._id), { partner });
+  return shops.length === 1 ? shops[0] : null;
+}
+
+/**
  * Creates the order (`pending_payment` for Razorpay online, `pending_cod_approval` for
  * Cash on Pickup), and for online payments creates the Payment record and Razorpay Payment
  * Link. The price is computed here from server data only.
  */
-export async function createPrintCheckout(user: SessionUser, input: PrintCheckoutInput, requestOrigin: string): Promise<CheckoutResult> {
+export interface PrintCheckoutOptions {
+  /** Placed from this chat (/chat): the order's chat messages go to that conversation. */
+  chatConversationId?: string;
+}
+
+export async function createPrintCheckout(user: SessionUser, input: PrintCheckoutInput, requestOrigin: string, opts: PrintCheckoutOptions = {}): Promise<CheckoutResult> {
   await connectDB();
 
   // Double click / retried request: return the same attempt
@@ -138,26 +170,29 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     copies: f.copies,
     colorPages: f.color === 'mixed' ? f.colorPages : undefined,
     service: f.service,
+    bindingType: f.bindingType,
+    lamination: f.lamination,
+    plasticFile: f.plasticFile,
+    product: f.product,
   }));
 
   // 2. Shop: every order goes to an approved partner (the platform's own shop is one too)
   const partner = await Partner.findOne({ _id: input.delivery.partnerId, isActive: true }).lean<
-    (PartnerDeliveryFields & { pricing?: any; razorpayAccountId?: string; scheduleSlots?: ScheduleSlotTemplate[]; cod?: Partial<PartnerCodConfig> }) | null
+    (PartnerDeliveryFields & { pricing?: any; servicesOffered?: unknown; supportedPrinters?: Array<{ isColor?: boolean; paperSizes?: string[] }>; razorpayAccountId?: string; scheduleSlots?: ScheduleSlotTemplate[]; cod?: Partial<PartnerCodConfig> }) | null
   >();
   if (!partner) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
-  const rawP = (partner.pricing ?? {}) as any;
-  const partnerPricing = {
-    perPageBW: typeof rawP.perPageBW === 'number'
-      ? rawP.perPageBW
-      : (rawP.printing?.a4?.blackAndWhite?.singleSided ?? DEFAULT_PARTNER_PRICING.perPageBW),
-    perPageColor: typeof rawP.perPageColor === 'number'
-      ? rawP.perPageColor
-      : (rawP.printing?.a4?.color?.singleSided ?? DEFAULT_PARTNER_PRICING.perPageColor),
-    binding: typeof rawP.binding === 'number'
-      ? rawP.binding
-      : (rawP.binding?.spiral ?? rawP.binding?.staple ?? rawP.binding?.perfect ?? DEFAULT_PARTNER_PRICING.binding),
-  };
+  // 2a. Which of the partner's shops prints it: the one chosen, or the only active one
+  const shop = await resolveCheckoutShop(partner as unknown as PartnerForFirstShop, input.delivery.shopId);
 
+  // 2b. Only options this shop offers (its own switches within the partner's services);
+  // binding without a type gets the shop's first binding type
+  const offered = shopCatalogPartner(partner, shop);
+  quoteFiles.forEach((f, i) => {
+    const allowed = isOptionAllowed(offered, { ...f, perSheet: input.files[i].perSheet });
+    if (!allowed.ok) throw new CheckoutError(`"${f.name}": ${allowed.reason}`);
+    if (f.service === 'binding' && !f.bindingType) f.bindingType = defaultBindingType(offered);
+  });
+  const shopId = shop ? String(shop._id) : undefined;
   // 3. Delivery: only an option this shop really offers for this address, priced here
   let deliveryChargePaise = 0;
   let deliveryCharge: number | undefined;
@@ -228,7 +263,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
   // 4. Price & Payment Method (online = Razorpay only; cod = cash on pickup with risk checks)
   let quote;
   try {
-    quote = quotePrintOrder({ files: quoteFiles, partnerPricing: partner.pricing ?? partnerPricing, deliveryChargePaise });
+    quote = quotePrintOrder({ files: quoteFiles, partnerPricing: checkoutPartnerPricing(partner.pricing), deliveryChargePaise });
   } catch (error) {
     if (error instanceof QuoteError) throw new CheckoutError(error.message);
     throw error;
@@ -266,7 +301,8 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     const colorPages = f.color === 'mixed' ? normaliseColorPages(f.colorPages, receipts[i].pages) : [];
     const colorSet = new Set(colorPages);
     const bwPages = f.color === 'mixed' ? Array.from({ length: receipts[i].pages }, (_, k) => k + 1).filter((p) => !colorSet.has(p)) : [];
-    return { pageSize: f.pageSize, color: f.color, sided: f.sided, copies: f.copies, pageColors: f.color === 'mixed' ? { colorPages, bwPages } : undefined };
+    const q = quoteFiles[i];
+    return { pageSize: f.pageSize, color: f.color, sided: f.sided, copies: f.copies, pageColors: f.color === 'mixed' ? { colorPages, bwPages } : undefined, product: q.product, bindingType: q.bindingType, lamination: q.lamination, plasticFile: q.plasticFile, perSheet: f.perSheet };
   });
   const names = receipts.map((r) => r.name);
   const urls = receipts.map((r) => r.url);
@@ -280,7 +316,14 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       : undefined;
   const orderDoc = new Order({
     checkoutKey: input.idempotencyKey,
-    customerInfo: { ...input.customerInfo, email: input.customerInfo.email.toLowerCase() },
+    ...(opts.chatConversationId ? { chatConversationId: opts.chatConversationId } : {}),
+    // The owner is the signed-in account (COD eligibility and no-show penalties use it);
+    // a different email typed into the form is kept only as contact info.
+    customerInfo: { ...input.customerInfo, email: user.email.toLowerCase() },
+    ...(/^[0-9a-fA-F]{24}$/.test(user.id) ? { userId: user.id } : {}),
+    ...(input.customerInfo.email.toLowerCase() !== user.email.toLowerCase()
+      ? { contactEmail: input.customerInfo.email.toLowerCase() }
+      : {}),
     orderType: 'file',
     fileURLs: urls,
     fileTypes: receipts.map((r) => r.mime),
@@ -301,6 +344,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     },
     deliveryOption: {
       ...input.delivery,
+      shopId,
       ...(recipientPhone ? { recipientPhone } : {}),
       ...(verifiedSlot ? { scheduledSlot: verifiedSlot } : {}),
       deliveryCharge,
@@ -309,6 +353,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       ...(method === 'shop' ? { handover: { code: newHandoverCode(), attempts: 0 } } : {}),
     },
     partnerId: String(partner._id),
+    ...(shopId ? { shopId } : {}),
     expectedDate: expectedDate && !Number.isNaN(expectedDate.getTime()) ? expectedDate : undefined,
     amount: paiseToRupees(isCod ? totals.total : totals.subtotal),
     pricing: {
@@ -365,6 +410,9 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     } catch {
       // Do not fail COD checkout if initial chat prompt fails; customer/partner can still open order chat
     }
+    // The shop's phones: a Cash on Pickup order is waiting for approval
+    const { pushCodRequest } = await import('@/lib/push/notify');
+    pushCodRequest(order.orderId);
     return codCheckoutResult(order);
   }
 

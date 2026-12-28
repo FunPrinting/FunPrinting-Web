@@ -7,14 +7,14 @@ import { revokeDevice } from '@/lib/partnerAuth/service';
 
 export const runtime = 'nodejs';
 
-/** GET /api/partner/devices — this shop's signed-in apps. */
+/** GET /api/partner/devices — this partner's signed-in apps; shopId is the shop each prints for (unset: none chosen). */
 export async function GET(request: NextRequest) {
   const resolved = await resolvePartnerRequest(request, { allowInactive: true });
   if (resolved instanceof NextResponse) return resolved;
   await connectDB();
   const devices = await PartnerDevice.find({ partnerId: String(resolved.partner._id), revokedAt: { $exists: false } })
     .sort({ lastSeenAt: -1 })
-    .select('deviceId name platform appVersion lastSeenAt createdAt')
+    .select('deviceId name platform appVersion shopId lastSeenAt createdAt')
     .lean();
   return NextResponse.json({ success: true, devices, currentDeviceId: resolved.deviceId ?? null });
 }

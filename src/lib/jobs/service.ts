@@ -4,6 +4,7 @@ import connectDB from '@/lib/mongodb';
 import Order from '@/models/Order';
 import PrintJob, { ACTIVE_JOB_STATUSES, type IPrintJob, type JobEvent, type JobFile, type JobStatus } from '@/models/PrintJob';
 import PartnerDevice from '@/models/PartnerDevice';
+import Shop from '@/models/Shop';
 import { STATUS_RANK } from '@/lib/partnerOrderTransitions';
 import { getActivePartner } from '@/lib/jobs/assign';
 import { scheduleDeadline } from '@/lib/jobs/scheduler';
@@ -64,10 +65,18 @@ export async function syncOrderFromJob(orderId: string, jobStatus: JobStatus, ex
   const allowedFrom = Object.entries(STATUS_RANK)
     .filter(([, rank]) => rank < STATUS_RANK[target.status])
     .map(([s]) => s);
-  await Order.updateOne(
+  const res = await Order.updateOne(
     { orderId, status: { $in: allowedFrom } },
     { $set: { status: target.status, orderStatus: target.orderStatus, ...(jobStatus === 'printed' ? { printedAt: new Date() } : {}), ...extra } }
   );
+  // Orders placed in a chat get the update in that thread (each status once; never throws)
+  if (res.modifiedCount && target.status !== 'paid') {
+    const { postChatOrderStatusSafe } = await import('@/lib/chatOrder/service');
+    await postChatOrderStatusSafe(orderId, target.status);
+    // Customer app notification (printing started; other statuses send nothing here)
+    const { pushOrderStatus } = await import('@/lib/push/notify');
+    pushOrderStatus(orderId, target.status);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -94,6 +103,11 @@ function filesFromOrder(order: Record<string, any>): JobFile[] {
       sided: fo.sided || opts.sided || 'single',
       copies: fo.copies || opts.copies || 1,
       colorPages: colors?.colorPages?.length ? colors.colorPages : undefined,
+      product: fo.product,
+      bindingType: fo.bindingType,
+      lamination: fo.lamination,
+      plasticFile: fo.plasticFile,
+      perSheet: fo.perSheet,
     };
   });
 }
@@ -127,6 +141,9 @@ export async function createJobForOrder(orderId: string, opts: { paymentRef?: st
     if (existing.partnerId && ['pending_acceptance', 'queued'].includes(existing.status)) {
       const { notifyPartnerJobs } = await import('@/lib/wssClient');
       await notifyPartnerJobs(existing.partnerId, 'new').catch(() => undefined);
+      // Sent once per order, so a repeat here is a no-op
+      const { pushNewOrder } = await import('@/lib/push/notify');
+      pushNewOrder(existing);
     }
     return existing;
   }
@@ -161,6 +178,8 @@ export async function createJobForOrder(orderId: string, opts: { paymentRef?: st
     orderId,
     paymentRef: opts.paymentRef ?? order.paymentRef,
     deliveryType: (order.deliveryOption?.type === 'delivery' ? 'delivery' : 'pickup') as 'pickup' | 'delivery',
+    // Only devices of this shop print it (claimJob); older orders have none
+    shopId: order.shopId || order.deliveryOption?.shopId || undefined,
     files,
     service: order.printingOptions?.serviceOptions,
     deliveryNumber,
@@ -254,6 +273,9 @@ export async function createJobForOrder(orderId: string, opts: { paymentRef?: st
   if (job.acceptBy) await scheduleDeadline(job.jobId, 'accept', job.acceptBy, job.version);
   if (job.refundBy) await scheduleDeadline(job.jobId, 'refund', job.refundBy, job.version);
   await announce(job, partner!._id, 'new');
+  // Partner phones that aren't running as a station hear about it by push
+  const { pushNewOrder } = await import('@/lib/push/notify');
+  pushNewOrder(job);
   logger.info({ jobId: job.jobId, orderId, partnerId: job.partnerId, status: job.status }, 'print job created');
   return job;
 }
@@ -278,6 +300,33 @@ export interface PartnerActor {
 
 const actorLabel = (a: PartnerActor) => (a.deviceId ? `device:${a.deviceId}` : `partner:${a.partnerId}`);
 
+/**
+ * Who took a manual action on a job (shop staff from an app or the web dashboard, or
+ * an admin). Recorded in the job history as `partner:<partnerId>` / `admin:<email>`.
+ */
+export interface JobActor {
+  type: 'partner' | 'admin';
+  /** partnerId for partners, email for admins */
+  id: string;
+  /** Partner device that sent the action, if any (added to the history detail) */
+  deviceId?: string;
+}
+
+export const jobActorLabel = (a: JobActor) => `${a.type}:${a.id}`;
+
+/** History types that put a job back in the queue, so earlier failures no longer count. */
+const REQUEUE_EVENTS = new Set(['retried', 'reprinted', 'resent', 'resent_forced']);
+
+/** Failed reports since the job was last put back in the queue. */
+export function failuresSinceRequeue(history: Pick<JobEvent, 'type'>[] = []): number {
+  let n = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (REQUEUE_EVENTS.has(history[i].type)) break;
+    if (history[i].type === 'failed') n += 1;
+  }
+  return n;
+}
+
 async function loadOwned(jobId: string, partnerId: string) {
   await connectDB();
   const job = await PrintJob.findOne({ jobId, partnerId });
@@ -285,14 +334,46 @@ async function loadOwned(jobId: string, partnerId: string) {
   return job;
 }
 
-export async function listPartnerJobs(partnerId: string, scope: 'active' | 'history', limit = 50) {
+export type JobWithShop = IPrintJob & { shopName?: string | null };
+
+/** Adds each job's shop name (null for jobs without a shop or of a deleted shop). */
+export async function withShopNames<T extends Pick<IPrintJob, 'shopId'>>(jobs: T[]): Promise<Array<T & { shopName: string | null }>> {
+  const ids = [...new Set(jobs.map((j) => j.shopId).filter((id): id is string => Boolean(id && /^[0-9a-fA-F]{24}$/.test(id))))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    await connectDB();
+    for (const s of await Shop.find({ _id: { $in: ids } }).select('name').lean<Array<{ _id: unknown; name: string }>>()) names.set(String(s._id), s.name);
+  }
+  return jobs.map((j) => ({ ...j, shopName: (j.shopId && names.get(j.shopId)) || null }));
+}
+
+/** All of the partner's jobs (every shop), with shopId and shopName. */
+export async function listPartnerJobs(partnerId: string, scope: 'active' | 'history', limit = 50): Promise<JobWithShop[]> {
   await connectDB();
   const statuses = scope === 'active' ? ACTIVE_JOB_STATUSES : (['printed', 'cancelled'] as JobStatus[]);
-  return PrintJob.find({ partnerId, status: { $in: statuses } })
+  const jobs = await PrintJob.find({ partnerId, status: { $in: statuses } })
     .sort({ createdAt: scope === 'active' ? 1 : -1 })
     .limit(Math.min(limit, 200))
     .select('-history -customerChoice -rejections')
     .lean<IPrintJob[]>();
+  return withShopNames(jobs);
+}
+
+const NO_SHOP = { shopId: { $in: [null, ''] } };
+
+/**
+ * Which jobs a device may claim, by shop (null: no restriction). A job prints only at
+ * the shop it was ordered from:
+ * - a device with a shop: that shop's jobs, and jobs without a shop (older orders)
+ * - a device without a shop: jobs without a shop; and, while its partner has only one
+ *   active shop, every job of the partner (apps from before shops keep working)
+ */
+export async function deviceShopFilter(partnerId: string, deviceId: string): Promise<Record<string, unknown> | null> {
+  await connectDB();
+  const device = await PartnerDevice.findOne({ deviceId, partnerId }).select('shopId').lean<{ shopId?: string } | null>();
+  if (device?.shopId) return { $or: [{ shopId: device.shopId }, NO_SHOP] };
+  const shops = await Shop.countDocuments({ partnerId, isActive: true });
+  return shops <= 1 ? null : NO_SHOP;
 }
 
 /** Manual-mode shops accept an order before it enters their print queue. */
@@ -335,8 +416,10 @@ export async function rejectJob(jobId: string, actor: PartnerActor, reason?: str
 export async function claimJob(actor: Required<PartnerActor>, jobId?: string): Promise<IPrintJob | null> {
   await connectDB();
   const now = new Date();
+  const shopFilter = await deviceShopFilter(actor.partnerId, actor.deviceId);
   const claimable: Record<string, unknown> = {
     partnerId: actor.partnerId,
+    ...(shopFilter ? { $and: [shopFilter] } : {}),
     // Partner apps print only PDFs; a job waits until every file has one
     ...PRINT_READY_FILTER,
     $or: [
@@ -367,6 +450,9 @@ export async function claimJob(actor: Required<PartnerActor>, jobId?: string): P
     { returnDocument: 'after', sort: { createdAt: 1 }, updatePipeline: true }
   ).lean<IPrintJob | null>();
   if (!job) {
+    if (jobId && shopFilter && (await PrintJob.exists({ jobId, partnerId: actor.partnerId })) && !(await PrintJob.exists({ jobId, partnerId: actor.partnerId, ...shopFilter }))) {
+      throw new JobError('This job was ordered at another of your shops; print it on a device of that shop', 409);
+    }
     if (jobId && (await PrintJob.exists({ jobId, partnerId: actor.partnerId }))) {
       throw new JobError('This job is being printed by another device or is not ready', 409);
     }
@@ -411,20 +497,32 @@ export async function reportJob(jobId: string, actor: Required<PartnerActor>, re
   } else if (report === 'release') {
     update = { $set: { status: 'queued' }, $unset: { claim: '' }, $inc: { version: 1 }, $push: { history: event('released', actorLabel(actor), [error, printerName].filter(Boolean).join(' · ') || undefined) } };
   } else {
-    const failures = job.history.filter((h) => h.type === 'failed').length + 1;
+    const failures = failuresSinceRequeue(job.history) + 1;
     update = {
-      $set: { status: 'failed', lastError: (error || 'Print failed').slice(0, 500), ...(failures >= MAX_PRINT_FAILURES ? { needsAttention: `Failed ${failures} times: ${error ?? ''}`.slice(0, 300) } : {}) },
+      $set: { status: 'failed', failureCount: failures, lastError: (error || 'Print failed').slice(0, 500), ...(failures >= MAX_PRINT_FAILURES ? { needsAttention: `Failed ${failures} times: ${error ?? ''}`.slice(0, 300) } : {}) },
       $unset: { claim: '' },
       $inc: { version: 1 },
       $push: { history: event('failed', actorLabel(actor), [error, printerName && `printer: ${printerName}`].filter(Boolean).join(' · ') || undefined) },
     };
   }
+  // A reprint (the job was printed before): the payout was released the first time
+  const reprint = Boolean(job.printedAt);
   const updated = await PrintJob.findOneAndUpdate(guard, update, { returnDocument: 'after' }).lean<IPrintJob | null>();
   if (!updated) throw new JobError('Job changed meanwhile; reload and try again', 409);
 
   if (report === 'printing') await syncOrderFromJob(updated.orderId, 'printing');
-  if (report === 'printed') await onPrinted(updated);
-  if (report === 'failed' && updated.needsAttention) logger.error({ jobId, error }, 'print job keeps failing');
+  if (report === 'printed') {
+    if (reprint) await syncOrderFromJob(updated.orderId, 'printed');
+    else await onPrinted(updated);
+  }
+  if (report === 'failed' && updated.needsAttention) {
+    logger.error({ jobId, error }, 'print job keeps failing');
+    // Tell the shop's phones once, when it reaches the limit (again after a retry)
+    if (updated.failureCount === MAX_PRINT_FAILURES) {
+      const { pushJobAttention } = await import('@/lib/push/notify');
+      pushJobAttention(updated);
+    }
+  }
   return updated;
 }
 
@@ -464,7 +562,8 @@ export async function syncJobFromOrderStatus(orderId: string, orderStatus: strin
       { $set: { status: 'printed', printedAt: now, firstClaimedAt: job.firstClaimedAt ?? now }, $unset: { claim: '', acceptBy: '', refundBy: '' }, $inc: { version: 1 }, $push: { history: event('printed', actor, `order set to ${orderStatus}`) } },
       { returnDocument: 'after' }
     ).lean<IPrintJob | null>();
-    if (updated?.paymentRef) {
+    // A reprint (printed before) never releases the payout again
+    if (updated?.paymentRef && !job.printedAt) {
       const { releasePartnerTransfer } = await import('@/lib/payments/refunds');
       await releasePartnerTransfer(updated.paymentRef).catch(() => undefined);
     }
@@ -477,19 +576,37 @@ export async function syncJobFromOrderStatus(orderId: string, orderStatus: strin
 }
 
 // ---------------------------------------------------------------------------
-// Admin
+// Putting a job back in the queue (shop retry / reprint, admin override)
 // ---------------------------------------------------------------------------
 
+export type ResendMode = 'retry' | 'reprint';
+
 /**
- * Puts a job back in its shop's queue (admin "Send to shop"). Creates a job (without
- * deadlines) for orders paid before jobs existed. A job a device has taken or
- * printed is only re-queued with `force`, since that prints it again.
+ * Puts a job back in its shop's queue.
+ *
+ * Partners (`actor.type === 'partner'`) act only on their own job (404 otherwise):
+ * - `retry`: a failed job, a queued job, or one taken by a device whose lease ran out
+ *   (stuck). Never a job a device is holding right now, or a printed one.
+ * - `reprint`: a printed job is printed again. Refused when the order is cancelled or
+ *   the payment refunded. Counted in `reprintCount`; the payout is not released again
+ *   and no invoice is sent (see reportJob).
+ *
+ * Admins (emergency override, `reason` required by the route) may create a job (without
+ * deadlines) for orders paid before jobs existed. A job a device has taken or printed is
+ * only re-queued with `force`, since that prints it again.
  */
-export async function resendJob(orderId: string, adminEmail: string, force = false): Promise<IPrintJob> {
+export async function resendJob(
+  orderId: string,
+  actor: JobActor,
+  opts: { force?: boolean; mode?: ResendMode; reason?: string } = {}
+): Promise<IPrintJob> {
   await connectDB();
-  let job = await PrintJob.findOne({ orderId }).lean<IPrintJob | null>();
+  const label = jobActorLabel(actor);
+  const isPartner = actor.type === 'partner';
+  let job = await PrintJob.findOne(isPartner ? { orderId, partnerId: actor.id } : { orderId }).lean<IPrintJob | null>();
   if (!job) {
-    const created = await createJobForOrder(orderId, { legacy: true, actor: `admin:${adminEmail}` });
+    if (isPartner) throw new JobError('Job not found', 404);
+    const created = await createJobForOrder(orderId, { legacy: true, actor: label });
     if (created.status !== 'queued' && created.status !== 'pending_acceptance') {
       throw new JobError(`Recorded the order's print job as ${created.status}; use force to print it again`, 409);
     }
@@ -498,18 +615,115 @@ export async function resendJob(orderId: string, adminEmail: string, force = fal
   if (job.status === 'cancelled') throw new JobError('This job was cancelled', 409);
   if (!job.partnerId || !(await getActivePartner(job.partnerId))) throw new JobError("This order's shop is not active", 409);
   const now = new Date();
-  const takenAndLive = ['claimed', 'printing'].includes(job.status) && job.claim?.leaseUntil && new Date(job.claim.leaseUntil) > now;
-  if (!force && (job.status === 'printed' || takenAndLive || job.status === 'printing')) {
+  const leaseLive = Boolean(job.claim?.leaseUntil && new Date(job.claim.leaseUntil) > now);
+  const takenAndLive = ['claimed', 'printing'].includes(job.status) && leaseLive;
+  const reprint = isPartner ? opts.mode === 'reprint' : Boolean(opts.force) && job.status === 'printed';
+
+  if (isPartner) {
+    if (opts.mode === 'reprint') {
+      if (job.status !== 'printed') throw new JobError(`Only a printed job can be printed again (this one is ${job.status}); use retry`, 409);
+      await assertNotRefunded(job);
+    } else {
+      if (job.status === 'printed') throw new JobError('This job is already printed; use reprint to print it again', 409);
+      if (job.status === 'pending_acceptance') throw new JobError('Accept the order first', 409);
+      if (takenAndLive) throw new JobError(`A device (${job.claim?.deviceId}) is working on this job right now; try again when its lease ends`, 409);
+    }
+  } else if (!opts.force && (job.status === 'printed' || takenAndLive || job.status === 'printing')) {
     throw new JobError(`Job is ${job.status}; resending would print it again. Use force to do that.`, 409);
   }
+
+  const type = isPartner ? (opts.mode === 'reprint' ? 'reprinted' : 'retried') : opts.force ? 'resent_forced' : 'resent';
+  const detail = [opts.reason && (isPartner ? opts.reason : `override: ${opts.reason}`), actor.deviceId && `via device:${actor.deviceId}`, `was ${job.status}`]
+    .filter(Boolean)
+    .join(' · ');
   job = await PrintJob.findOneAndUpdate(
-    { _id: job._id, version: job.version },
-    { $set: { status: 'queued' }, $unset: { claim: '', needsAttention: '' }, $inc: { version: 1 }, $push: { history: event(force ? 'resent_forced' : 'resent', `admin:${adminEmail}`) } },
+    { _id: job._id, version: job.version, ...(isPartner ? { partnerId: actor.id } : {}) },
+    {
+      $set: { status: 'queued', failureCount: 0 },
+      $unset: { claim: '', needsAttention: '', lastError: '' },
+      $inc: { version: 1, ...(reprint ? { reprintCount: 1 } : {}) },
+      $push: { history: event(type, label, detail) },
+    },
     { returnDocument: 'after' }
   ).lean<IPrintJob | null>();
   if (!job) throw new JobError('Job changed meanwhile; try again', 409);
+  if (reprint) logger.info({ jobId: job.jobId, orderId, actor: label, reprintCount: job.reprintCount }, 'printed job sent to print again');
   await announce(job, job.partnerId!, 'updated');
   return job;
+}
+
+/** Logs an admin emergency override (e.g. a status change) with its reason in the job history. */
+export async function recordAdminOverride(orderId: string, adminEmail: string, detail: string): Promise<void> {
+  await connectDB();
+  await PrintJob.updateOne({ orderId }, { $push: { history: event('admin_override', `admin:${adminEmail}`, detail) } });
+}
+
+/** A printed order may be printed again only while the customer still paid for it. */
+async function assertNotRefunded(job: IPrintJob): Promise<void> {
+  const order = await Order.findOne({ orderId: job.orderId }).select('status paymentStatus').lean<{ status?: string; paymentStatus?: string } | null>();
+  if (!order) throw new JobError('Order not found', 404);
+  if (['cancelled', 'refunded'].includes(order.status ?? '')) throw new JobError(`The order is ${order.status}`, 409);
+  if (['refunded', 'failed'].includes(order.paymentStatus ?? '')) throw new JobError(`The payment is ${order.paymentStatus}`, 409);
+  if (job.paymentRef) {
+    const { default: Payment } = await import('@/models/Payment');
+    const p = await Payment.findOne({ referenceId: job.paymentRef }).select('status').lean<{ status?: string } | null>();
+    if (p && ['refunded', 'partially_refunded', 'cancelled'].includes(p.status ?? '')) throw new JobError(`The payment is ${String(p.status).replace('_', ' ')}`, 409);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shop order control (partner apps and the web dashboard)
+// ---------------------------------------------------------------------------
+
+const partnerJobActor = (a: PartnerActor): JobActor => ({ type: 'partner', id: a.partnerId, deviceId: a.deviceId });
+
+/** Send a failed or stuck job to the printer again. */
+export async function retryJob(jobId: string, actor: PartnerActor): Promise<IPrintJob> {
+  const job = await loadOwned(jobId, actor.partnerId);
+  return resendJob(job.orderId, partnerJobActor(actor), { mode: 'retry' });
+}
+
+/** Print a printed job again (e.g. paper jam after "printed"). Logged; no limit. */
+export async function reprintJob(jobId: string, actor: PartnerActor, reason?: string): Promise<IPrintJob> {
+  const job = await loadOwned(jobId, actor.partnerId);
+  return resendJob(job.orderId, partnerJobActor(actor), { mode: 'reprint', reason });
+}
+
+/**
+ * The shop cancels its own order before it is printed. Online payments are refunded
+ * automatically; COD or unpaid orders are just cancelled.
+ */
+export async function cancelJobByShop(jobId: string, actor: PartnerActor, reason: string) {
+  const job = await loadOwned(jobId, actor.partnerId);
+  if (job.status === 'cancelled') throw new JobError('This job is already cancelled', 409);
+  if (job.status === 'printed' || job.printedAt) throw new JobError('This order has already been printed, so it cannot be cancelled here; contact support for a refund', 409);
+  const { cancelJob } = await import('@/lib/jobs/deadlines');
+  const result = await cancelJob(job.orderId, {
+    reason: `The print shop cancelled your order: ${reason}`,
+    actor: partnerJobActor(actor),
+    refund: true,
+    // Allowed until printed (the shop knows whether its own device is printing)
+    force: true,
+  });
+  return { ...result, job: (await PrintJob.findById(job._id).lean<IPrintJob>())! };
+}
+
+/** The shop has dealt with a flagged job (e.g. checked the printer). */
+export async function dismissAttention(jobId: string, actor: PartnerActor): Promise<IPrintJob> {
+  const job = await loadOwned(jobId, actor.partnerId);
+  if (!job.needsAttention) return job.toObject();
+  const updated = await PrintJob.findOneAndUpdate(
+    { _id: job._id, partnerId: actor.partnerId },
+    {
+      $unset: { needsAttention: '' },
+      $inc: { version: 1 },
+      $push: { history: event('attention_dismissed', `partner:${actor.partnerId}`, [job.needsAttention, actor.deviceId && `via device:${actor.deviceId}`].filter(Boolean).join(' · ')) },
+    },
+    { returnDocument: 'after' }
+  ).lean<IPrintJob | null>();
+  if (!updated) throw new JobError('Job not found', 404);
+  await announce(updated, actor.partnerId, 'updated');
+  return updated;
 }
 
 /** Hashes a customer-choice token for storage (the raw token only goes in the email). */

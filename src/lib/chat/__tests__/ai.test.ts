@@ -8,7 +8,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
   convFindOne: vi.fn(),
-  convUpdateOne: vi.fn(async () => ({})),
+  convUpdateOne: vi.fn(async () => ({ modifiedCount: 1 })),
+  orderFind: vi.fn(() => ({ select: () => ({ limit: () => ({ lean: async () => [] }) }) })),
   partnerFindById: vi.fn(),
   orderFindOne: vi.fn(),
   broadcastFindOne: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock('@/models/Conversation', () => ({
   default: { findOne: mocks.convFindOne, updateOne: mocks.convUpdateOne },
 }));
 vi.mock('@/models/Partner', () => ({ default: { findById: mocks.partnerFindById } }));
-vi.mock('@/models/Order', () => ({ default: { findOne: mocks.orderFindOne } }));
+vi.mock('@/models/Order', () => ({ default: { findOne: mocks.orderFindOne, find: mocks.orderFind } }));
 vi.mock('@/models/PickupBroadcast', () => ({ default: { findOne: mocks.broadcastFindOne } }));
 vi.mock('@/models/ChatMessage', () => ({ default: { findOne: mocks.chatMessageFindOne } }));
 vi.mock('@/lib/chat/service', () => ({ appendChatMessage: mocks.appendChatMessage }));

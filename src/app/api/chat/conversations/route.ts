@@ -3,12 +3,15 @@ import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import Conversation from '@/models/Conversation';
 import Order from '@/models/Order';
-import { canAccessOrder, isAdminSession, getSessionUser } from '@/lib/authz';
-import { ensureOrderConversation, ensureShopConversation, resolveChatActor } from '@/lib/chat/service';
+import { canAccessOrder, isAdminSession, getCustomerUser } from '@/lib/authz';
+import { ChatShopUnavailableError, ensureOrderConversation, ensureShopConversation, resolveChatActor, shopConversationKey } from '@/lib/chat/service';
+import { CHAT_LIMITS, checkChatLimits } from '@/lib/chat/limits';
+import { draftSummaries } from '@/lib/chatOrder/service';
 
 const createConvSchema = z.object({
   orderId: z.string().trim().min(3).max(64).optional(),
   partnerId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+  // Accepted from old clients but ignored: pickup points come from the customer's own orders
   pickupPointName: z.string().trim().max(200).optional(),
 });
 
@@ -61,16 +64,30 @@ export async function GET(req: NextRequest) {
             }
           : c;
       });
+      const drafts = await draftSummaries(conversations.map((c) => String(c.conversationId)));
+      const withDrafts = enriched.map((c) => {
+        const d = drafts.get(String(c.conversationId));
+        return d ? { ...c, draftSummary: d } : c;
+      });
       const unreadTotal = conversations.reduce((sum, c) => sum + (c.unreadPartner || 0), 0);
-      return NextResponse.json({ success: true, role: 'partner', conversations: enriched, unreadTotal });
+      return NextResponse.json({ success: true, role: 'partner', conversations: withDrafts, unreadTotal });
     }
 
     const conversations = await Conversation.find({ customerEmail: actor.email })
       .sort({ lastMessageAt: -1 })
       .limit(100)
       .lean();
+    const drafts = await draftSummaries(conversations.map((c) => String(c.conversationId)));
     const unreadTotal = conversations.reduce((sum, c) => sum + (c.unreadCustomer || 0), 0);
-    return NextResponse.json({ success: true, role: 'customer', conversations, unreadTotal });
+    return NextResponse.json({
+      success: true,
+      role: 'customer',
+      conversations: conversations.map((c) => {
+        const d = drafts.get(String(c.conversationId));
+        return d ? { ...c, draftSummary: d } : c;
+      }),
+      unreadTotal,
+    });
   } catch (error) {
     console.error('Error listing conversations:', error);
     return NextResponse.json({ success: false, error: 'Failed to load conversations' }, { status: 500 });
@@ -108,7 +125,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ success: false, error: 'Order does not belong to your shop' }, { status: 403 });
         }
       } else {
-        const sessionUser = await getSessionUser();
+        const sessionUser = await getCustomerUser(req);
         if (!canAccessOrder(sessionUser, order) && !isAdminSession(sessionUser)) {
           return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
         }
@@ -121,14 +138,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Only customers can start a general shop chat' }, { status: 400 });
     }
 
+    // Opening new chats is limited per user (each one has its own assistant budget)
+    if (!(await Conversation.exists({ key: shopConversationKey(parsed.data.partnerId!, actor.email) }))) {
+      const limited = await checkChatLimits([[CHAT_LIMITS.userConversations, actor.email]]);
+      if (limited) return limited;
+    }
     const conversation = await ensureShopConversation({
       partnerId: parsed.data.partnerId!,
       customerEmail: actor.email,
       customerName: actor.name,
-      pickupPointName: parsed.data.pickupPointName,
     });
     return NextResponse.json({ success: true, conversation });
   } catch (error) {
+    if (error instanceof ChatShopUnavailableError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error('Error creating conversation:', error);
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : 'Failed to open chat' },

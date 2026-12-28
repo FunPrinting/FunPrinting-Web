@@ -172,7 +172,11 @@ export async function refreshTokens(refreshToken: string, ip?: string, appVersio
 
 export async function revokeDevice(deviceId: string, reason: string): Promise<boolean> {
   await connectDB();
-  const res = await PartnerDevice.updateOne({ deviceId, revokedAt: { $exists: false } }, { $set: { revokedAt: new Date(), revokedReason: reason.slice(0, 200) } });
+  // A signed-out device gets no more notifications
+  const res = await PartnerDevice.updateOne(
+    { deviceId, revokedAt: { $exists: false } },
+    { $set: { revokedAt: new Date(), revokedReason: reason.slice(0, 200) }, $unset: { expoPushToken: '', pushPlatform: '', pushTokenUpdatedAt: '' } }
+  );
   if (res.modifiedCount) {
     const device = await PartnerDevice.findOne({ deviceId }).select('partnerId').lean<{ partnerId: string } | null>();
     if (device) {

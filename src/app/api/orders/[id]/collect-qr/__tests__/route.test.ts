@@ -33,92 +33,112 @@ vi.mock('next/server', async () => {
 
 import { POST } from '@/app/api/orders/[id]/collect-qr/route';
 
+const USER_ID = '64b7f0c2a1e4d5f6a7b8c9d0';
+
+function post() {
+  return POST(new NextRequest('http://localhost/api/orders/ORD1/collect-qr', { method: 'POST' }), {
+    params: Promise.resolve({ id: 'ORD1' }),
+  });
+}
+
+function orderReturns(order: Record<string, unknown>) {
+  mocks.orderFindOne.mockReturnValue({ lean: async () => order });
+}
+
+const readyCod = {
+  _id: 'o1',
+  orderId: 'ORD1',
+  userId: USER_ID,
+  customerInfo: { email: 'owner@example.com', name: 'Asha' },
+  deliveryOption: { type: 'pickup' },
+  status: 'ready_for_pickup',
+  paymentMethod: 'cod',
+  paymentStatus: 'cod_pending',
+  amount: 95,
+  pricing: { total: 95 },
+};
+
 describe('POST /api/orders/[id]/collect-qr', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireUser.mockResolvedValue({ id: 'u1', email: 'owner@example.com' });
+    mocks.requireUser.mockResolvedValue({ id: USER_ID, email: 'owner@example.com', role: 'customer' });
   });
 
   it('propagates 401 when unauthenticated', async () => {
     mocks.requireUser.mockResolvedValue(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }));
-    const res = await POST(new NextRequest('http://localhost/api/orders/ORD1/collect-qr', { method: 'POST' }), {
-      params: Promise.resolve({ id: 'ORD1' }),
-    });
+    const res = await post();
     expect(res.status).toBe(401);
   });
 
-  it('rejects a different signed-in user with 403', async () => {
-    mocks.orderFindOne.mockReturnValue({
-      lean: async () => ({
-        _id: 'o1',
-        orderId: 'ORD1',
-        customerInfo: { email: 'other@example.com' },
-        deliveryOption: { type: 'pickup' },
-        status: 'ready_for_pickup',
-      }),
-    });
-    const res = await POST(new NextRequest('http://localhost/api/orders/ORD1/collect-qr', { method: 'POST' }), {
-      params: Promise.resolve({ id: 'ORD1' }),
-    });
+  it('rejects a different signed-in user with 403 (legacy order matched by email)', async () => {
+    orderReturns({ ...readyCod, userId: undefined, customerInfo: { email: 'other@example.com' } });
+    const res = await post();
     expect(res.status).toBe(403);
+    expect(mocks.orderFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects with 403 when the order belongs to another account id, even if the email matches', async () => {
+    orderReturns({ ...readyCod, paymentStatus: 'completed', userId: '64b7f0c2a1e4d5f6a7b8c9d1' });
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(mocks.orderFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects unprinted orders with 409', async () => {
-    mocks.orderFindOne.mockReturnValue({
-      lean: async () => ({
-        _id: 'o1',
-        orderId: 'ORD1',
-        customerInfo: { email: 'owner@example.com' },
-        deliveryOption: { type: 'pickup' },
-        status: 'pending_cod_approval',
-        paymentMethod: 'cod',
-      }),
-    });
-    const res = await POST(new NextRequest('http://localhost/api/orders/ORD1/collect-qr', { method: 'POST' }), {
-      params: Promise.resolve({ id: 'ORD1' }),
-    });
+    orderReturns({ ...readyCod, status: 'pending_cod_approval' });
+    const res = await post();
     expect(res.status).toBe(409);
+    expect(mocks.orderFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
-  it('marks ready COD order collected, settles cash, and logs chat message for verified owner', async () => {
-    mocks.orderFindOne.mockReturnValue({
-      lean: async () => ({
-        _id: 'o1',
-        orderId: 'ORD1',
-        customerInfo: { email: 'owner@example.com', name: 'Asha' },
-        deliveryOption: { type: 'pickup' },
-        status: 'ready_for_pickup',
-        paymentMethod: 'cod',
-        paymentStatus: 'cod_pending',
-        amount: 95,
-      }),
-    });
-    mocks.orderFindOneAndUpdate.mockReturnValue({
-      lean: async () => ({
-        _id: 'o1',
-        orderId: 'ORD1',
-        status: 'completed',
-        paymentStatus: 'completed',
-        amount: 95,
-        customerInfo: { name: 'Asha' },
-      }),
-    });
-
-    const res = await POST(new NextRequest('http://localhost/api/orders/ORD1/collect-qr', { method: 'POST' }), {
-      params: Promise.resolve({ id: 'ORD1' }),
-    });
-    expect(res.status).toBe(200);
+  it('does not let the customer settle COD cash: 409 and no payment fields change', async () => {
+    orderReturns(readyCod);
+    const res = await post();
+    expect(res.status).toBe(409);
     const body = await res.json();
-    expect(body.success).toBe(true);
+    expect(body).toMatchObject({ success: false, code: 'cod_cash_unconfirmed' });
+    expect(body.error).toMatch(/shop must confirm your cash payment first/i);
+    expect(mocks.orderFindOneAndUpdate).not.toHaveBeenCalled();
+    expect(mocks.appendChatMessage).not.toHaveBeenCalled();
+    expect(mocks.syncJobFromOrderStatus).not.toHaveBeenCalled();
+  });
 
-    const [, update] = mocks.orderFindOneAndUpdate.mock.calls[0];
+  it('rejects an unpaid online order with 409', async () => {
+    orderReturns({ ...readyCod, paymentMethod: 'online', paymentStatus: 'pending' });
+    const res = await post();
+    expect(res.status).toBe(409);
+    expect(mocks.orderFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('marks a COD order the shop already settled as collected, without touching payment fields', async () => {
+    orderReturns({ ...readyCod, paymentStatus: 'completed' });
+    mocks.orderFindOneAndUpdate.mockReturnValue({
+      lean: async () => ({ ...readyCod, paymentStatus: 'completed', status: 'completed' }),
+    });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect((await res.json()).success).toBe(true);
+
+    const [filter, update] = mocks.orderFindOneAndUpdate.mock.calls[0];
+    expect(filter).toMatchObject({ _id: 'o1', paymentStatus: 'completed' });
     expect(update.$set).toMatchObject({
       status: 'completed',
-      paymentStatus: 'completed',
-      amountPaid: 95,
+      orderStatus: 'completed',
       'cod.qrVerifiedByEmail': 'owner@example.com',
-      'cod.cashCollectedBy': 'customer_qr_verified',
     });
+    for (const key of ['paymentStatus', 'amountPaid', 'paidAt', 'cod.cashCollectedAt', 'cod.cashCollectedBy']) {
+      expect(update.$set).not.toHaveProperty([key]);
+    }
+    expect(mocks.syncJobFromOrderStatus).toHaveBeenCalledWith('ORD1', 'completed', 'customer:owner@example.com');
+  });
+
+  it('marks a paid online order collected for the owner of a legacy (email-only) order', async () => {
+    orderReturns({ ...readyCod, userId: undefined, paymentMethod: 'online', paymentStatus: 'completed', status: 'printed' });
+    mocks.orderFindOneAndUpdate.mockReturnValue({
+      lean: async () => ({ ...readyCod, paymentMethod: 'online', paymentStatus: 'completed', status: 'completed' }),
+    });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(mocks.orderFindOneAndUpdate).toHaveBeenCalledTimes(1);
   });
 });
-

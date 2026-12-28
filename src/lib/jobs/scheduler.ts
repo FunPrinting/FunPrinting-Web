@@ -44,6 +44,28 @@ export async function scheduleDeadline(jobId: string, kind: DeadlineKind, at: Da
   }
 }
 
+/**
+ * A delayed, signed POST to one of our own job routes (e.g. /api/jobs/push-receipts).
+ * No-op when QStash is not configured. Never throws.
+ */
+export async function scheduleCall(path: string, body: Record<string, unknown>, delaySeconds: number, deduplicationId: string): Promise<boolean> {
+  const qstash = getClient();
+  if (!qstash) return false;
+  try {
+    await qstash.publishJSON({
+      url: `${process.env.APP_BASE_URL!.replace(/\/+$/, '')}${path}`,
+      body,
+      delay: Math.max(1, Math.ceil(delaySeconds)),
+      retries: 3,
+      deduplicationId,
+    });
+    return true;
+  } catch (error) {
+    logger.warn({ err: error, path }, 'could not schedule call');
+    return false;
+  }
+}
+
 /** Verifies the Upstash-Signature header of a QStash delivery. */
 export async function verifySchedulerRequest(signature: string | null, body: string, url: string): Promise<boolean> {
   const current = process.env.QSTASH_CURRENT_SIGNING_KEY;

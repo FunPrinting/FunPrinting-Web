@@ -38,6 +38,11 @@ export function middleware(request: NextRequest) {
     pathname.startsWith('/_next') ||
     pathname.startsWith('/api') ||
     pathname === '/favicon.ico' ||
+    // App Links / Universal Links files and shop QR links: never redirected or gated, on
+    // any host (Apple and Google refuse a redirected verification file; posters are printed)
+    pathname.startsWith('/.well-known/') ||
+    pathname === '/s' ||
+    pathname.startsWith('/s/') ||
     pathname.includes('.')
   ) {
     return NextResponse.next();

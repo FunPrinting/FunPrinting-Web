@@ -1,23 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Bot, Loader2, Megaphone, Send } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { useChatMessages, type ChatMsg } from '@/components/chat/useChatMessages';
 
-export interface ChatMsg {
-  _id: string;
-  conversationId: string;
-  senderType: 'customer' | 'partner' | 'ai_bot' | 'system';
-  senderId: string;
-  senderName: string;
-  body: string;
-  metadata?: Record<string, unknown>;
-  createdAt: string;
-}
-
+export type { ChatMsg };
 interface ChatThreadProps {
   conversationId: string;
   role: 'customer' | 'partner';
@@ -33,68 +24,14 @@ export function ChatThread({
   className,
   onMessageSent,
 }: ChatThreadProps) {
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { messages, loading, hasOlder, loadingOlder, loadOlder, addLocal, refresh } = useChatMessages({ conversationId, role });
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const latestAtRef = useRef<string | null>(null);
-
-  const loadMessages = useCallback(
-    async (incremental: boolean) => {
-      try {
-        const qs = new URLSearchParams({ role });
-        if (incremental && latestAtRef.current) {
-          qs.set('after', latestAtRef.current);
-        }
-        const res = await fetch(
-          `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages?${qs.toString()}`,
-          { cache: 'no-store' }
-        );
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success || !Array.isArray(data.messages)) return;
-
-        const incoming = data.messages as ChatMsg[];
-        if (!incremental) {
-          setMessages(incoming);
-          if (incoming.length > 0) latestAtRef.current = incoming[incoming.length - 1].createdAt;
-        } else if (incoming.length > 0) {
-          setMessages((prev) => {
-            const seen = new Set(prev.map((m) => m._id));
-            const merged = [...prev];
-            for (const m of incoming) {
-              if (!seen.has(m._id)) merged.push(m);
-            }
-            return merged;
-          });
-          latestAtRef.current = incoming[incoming.length - 1].createdAt;
-        }
-      } catch {
-        // silent poll retry
-      }
-    },
-    [conversationId, role]
-  );
-
-  useEffect(() => {
-    latestAtRef.current = null;
-    setMessages([]);
-    setLoading(true);
-    loadMessages(false).finally(() => setLoading(false));
-
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void loadMessages(true);
-      }
-    }, 3500);
-
-    return () => clearInterval(timer);
-  }, [conversationId, loadMessages]);
-
+  const lastId = messages[messages.length - 1]?._id;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
-
+  }, [lastId]);
   const send = async () => {
     const body = draft.trim();
     if (!body || sending) return;
@@ -114,19 +51,10 @@ export function ChatThread({
       }
       setDraft('');
       if (data.message) {
-        const added = [data.message, ...(data.aiMessage ? [data.aiMessage] : [])] as ChatMsg[];
-        setMessages((prev) => {
-          const seen = new Set(prev.map((m) => m._id));
-          const merged = [...prev];
-          for (const msg of added) {
-            if (!seen.has(msg._id)) merged.push(msg);
-          }
-          return merged;
-        });
-        latestAtRef.current = added[added.length - 1].createdAt;
-      } else {
-        await loadMessages(true);
+        // Shown at once; the polling cursor stays put so replies that arrived meanwhile are still fetched
+        addLocal([data.message, ...(data.aiMessage ? [data.aiMessage] : [])] as ChatMsg[]);
       }
+      void refresh();
       onMessageSent?.();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send');
@@ -146,6 +74,14 @@ export function ChatThread({
   return (
     <div className={cn('flex flex-col', className)}>
       <div className="flex-1 space-y-3 overflow-y-auto px-1 py-3 max-h-96 min-h-52">
+        {hasOlder ? (
+          <div className="flex justify-center">
+            <Button type="button" variant="ghost" size="sm" onClick={() => void loadOlder()} disabled={loadingOlder}>
+              {loadingOlder ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Load older messages
+            </Button>
+          </div>
+        ) : null}
         {messages.length === 0 ? (
           <p className="py-10 text-center text-xs text-muted-foreground">{emptyHint}</p>
         ) : (
@@ -195,6 +131,7 @@ export function ChatThread({
                   )}
                 >
                   {m.body}
+                  <OrderCardsSummary metadata={m.metadata} />
                 </div>
               </div>
             );
@@ -232,3 +169,24 @@ export function ChatThread({
   );
 }
 
+
+/** Read-only text for chat-order cards (staff view; the customer sees tappable cards in /chat). */
+function OrderCardsSummary({ metadata }: { metadata?: Record<string, unknown> }) {
+  if (metadata?.kind !== 'order_bot' || !Array.isArray(metadata.cards)) return null;
+  const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const lines = (metadata.cards as Array<Record<string, any>>).map((c) => {
+    if (c.type === 'item') return `📄 ${c.fileName}: ${c.summary}`;
+    if (c.type === 'quote') return `💰 Quote ${rupees(c.quote?.total ?? 0)} (${c.deliveryLabel})`;
+    if (c.type === 'payment') return `💳 ${c.status === 'paid' ? 'Paid' : c.status === 'cod_placed' ? 'Cash on pickup' : c.status === 'expired' ? 'Link expired' : 'Payment pending'} ${rupees(c.total ?? 0)}`;
+    if (c.type === 'order_status') return `📦 ${c.label}`;
+    return null;
+  }).filter(Boolean);
+  if (!lines.length) return null;
+  return (
+    <ul className="mt-1.5 space-y-0.5 border-t border-current/15 pt-1.5 text-xs opacity-90">
+      {lines.map((l, i) => (
+        <li key={i}>{l}</li>
+      ))}
+    </ul>
+  );
+}

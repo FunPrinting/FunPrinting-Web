@@ -4,6 +4,8 @@ import { checkPartnerTarget, checkPartnerTransition, MAX_HANDOVER_ATTEMPTS } fro
 import { forPartner } from '@/lib/partnerOrderView';
 import { timingSafeEqual } from 'node:crypto';
 import { syncJobFromOrderStatus } from '@/lib/jobs/service';
+import { postChatOrderStatusSafe } from '@/lib/chatOrder/service';
+import { notifyCustomerOrderStatus } from '@/lib/push/notify';
 import { withRequestLogger } from '@/lib/logger';
 import Order from '@/models/Order';
 
@@ -101,7 +103,7 @@ export async function PATCH(
 
     if (check.needsCashConfirmation && body?.cashCollected !== true) {
       return NextResponse.json(
-        { success: false, error: 'Confirm cash payment received (or ask the customer to scan the pickup QR slip)', code: 'cod_cash_required' },
+        { success: false, error: 'Confirm that you received the cash payment (send cashCollected: true)', code: 'cod_cash_required' },
         { status: 400 }
       );
     }
@@ -141,9 +143,13 @@ export async function PATCH(
     log.info({ orderId, partnerId: partnerIdStr, from: order.status, to: status }, 'partner order status updated');
     // Keep the print job in step; reaching "printed" also releases the held partner share
     const label = `partner:${partnerIdStr}`;
-    after(() =>
-      syncJobFromOrderStatus(orderId, status, label).catch((err) => log.error({ err, orderId }, 'job sync failed'))
-    );
+    after(async () => {
+      await syncJobFromOrderStatus(orderId, status, label).catch((err) => log.error({ err, orderId }, 'job sync failed'));
+      // Orders placed in a chat (/chat) get "Ready for pickup", "Collected"… in that thread
+      await postChatOrderStatusSafe(orderId, status);
+      // Customer app notification (printing, ready for pickup, out for delivery, delivered, completed)
+      await notifyCustomerOrderStatus(orderId, status).catch((err) => log.warn({ err, orderId }, 'order status push failed'));
+    });
     return NextResponse.json({ success: true, order: forPartner(updated) });
   } catch (error) {
     log.error({ err: error }, 'partner order status update failed');

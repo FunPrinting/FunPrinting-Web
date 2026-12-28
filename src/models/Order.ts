@@ -6,8 +6,13 @@ export interface IOrder {
   customerInfo: {
     name: string;
     phone: string;
+    /** Owner identity: the signed-in account's email (see src/lib/orderOwner.ts). */
     email: string;
   };
+  /** User._id of the signed-in account that placed the order. Missing on older orders. */
+  userId?: string;
+  /** Email the customer typed at checkout, when it differs from the account email. */
+  contactEmail?: string;
   orderType: 'file' | 'template';
   fileURL?: string; // Legacy: single file URL (for backward compatibility)
   fileURLs?: string[]; // Array of file URLs for multiple files
@@ -29,7 +34,7 @@ export interface IOrder {
     generatedPDF?: string;
   };
   printingOptions: {
-    pageSize: 'A4' | 'A3';
+    pageSize: 'A4' | 'A3' | 'Legal';
     color: 'color' | 'bw' | 'mixed';
     sided: 'single' | 'double';
     copies: number;
@@ -44,7 +49,7 @@ export interface IOrder {
       bwPages: number[];    // Array of page numbers that should be printed in B&W
     }>;
     fileOptions?: Array<{ // Per-file printing options (new format)
-      pageSize: 'A4' | 'A3';
+      pageSize: 'A4' | 'A3' | 'Legal';
       color: 'color' | 'bw' | 'mixed';
       sided: 'single' | 'double';
       copies: number;
@@ -52,6 +57,12 @@ export interface IOrder {
         colorPages: number[];
         bwPages: number[];
       };
+      // Catalogue options (src/lib/catalog.ts); absent on older orders
+      product?: string;
+      bindingType?: 'spiral' | 'perfect' | 'staple';
+      lamination?: boolean;
+      plasticFile?: boolean;
+      perSheet?: number;
     }>;
   };
   paymentMethod?: 'online' | 'cod';
@@ -75,6 +86,8 @@ export interface IOrder {
   paymentRef?: string;
   // Idempotency key of the checkout request that created this order
   checkoutKey?: string;
+  /** The chat (Conversation.conversationId) the order was placed from; its updates are posted there. */
+  chatConversationId?: string;
   // Short lock while /api/orders/[id]/pay creates a link
   payLockUntil?: Date;
   // When the customer was told the shop hasn't accepted yet (refund now / keep waiting)
@@ -109,6 +122,8 @@ export interface IOrder {
     recipientPhone?: string;
     pickupLocationId?: string;
     partnerId?: string;
+    /** The shop the customer ordered from (same as Order.shopId). */
+    shopId?: string;
     partnerDeliveryPoint?: string;
     speed?: 'standard' | 'express' | 'sameday' | 'shop';
     /** Who takes it to the customer: a Shiprocket courier, or the shop's own person. */
@@ -164,6 +179,7 @@ export interface IOrder {
   deliveryVerifiedAt?: Date;      // When delivery was verified/confirmed
   deliveryVerifiedBy?: string;    // Email of person who verified delivery
   partnerId?: string;             // Reference to the Partner handling this order
+  shopId?: string;                // The partner's shop that prints it (src/models/Shop.ts); absent on older orders
   createdAt: Date;
   updatedAt: Date;
 }
@@ -179,6 +195,8 @@ const orderSchema = new mongoose.Schema<IOrder>({
     phone: { type: String, required: true },
     email: { type: String, required: true },
   },
+  userId: { type: String, required: false },
+  contactEmail: { type: String, required: false },
   orderType: {
     type: String,
     enum: ['file', 'template'],
@@ -206,7 +224,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
   printingOptions: {
     pageSize: {
       type: String,
-      enum: ['A4', 'A3'],
+      enum: ['A4', 'A3', 'Legal'],
       required: true,
     },
     color: {
@@ -285,6 +303,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
   },
   paymentRef: String,
   checkoutKey: String,
+  chatConversationId: { type: String, index: { sparse: true } },
   payLockUntil: Date,
   shopDelayNotifiedAt: Date,
   pricing: {
@@ -306,6 +325,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
     },
     pickupLocationId: String,
     partnerId: String,
+    shopId: String,
     partnerDeliveryPoint: String,
     speed: { type: String, enum: ['standard', 'express', 'sameday', 'shop'] },
     method: { type: String, enum: ['courier', 'shop'] },
@@ -409,6 +429,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
     required: false,
     index: true
   },
+  shopId: { type: String, required: false },
 }, {
   timestamps: true,
 });

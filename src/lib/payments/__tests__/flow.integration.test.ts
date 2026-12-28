@@ -63,6 +63,7 @@ import Pricing from '@/models/Pricing';
 import CreatorEarning from '@/models/CreatorEarning';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
+import Shop, { createShopWithCode } from '@/models/Shop';
 
 const KEY_SECRET = 'rzp_secret_test';
 const WEBHOOK_SECRET = 'whsec_test';
@@ -237,6 +238,100 @@ describe('checkout', () => {
     await expect(createPrintCheckout(user, checkoutInput({ delivery: { type: 'pickup', partnerId: String(p._id) } }), 'http://x')).rejects.toThrow(/not available/);
   });
 
+  describe('catalogue options (only what the shop offers)', () => {
+    const fileWith = (o: Record<string, unknown>) => [{ receipt: receipt(10), pageSize: 'A4', color: 'bw', sided: 'single', copies: 1, ...o }];
+    const setServices = (servicesOffered: Record<string, unknown>) => Partner.updateOne({ _id: shopId }, { $set: { servicesOffered } });
+    const attempt = (o: Record<string, unknown>) => createPrintCheckout(user, checkoutInput({ files: fileWith(o) }), 'http://x');
+    it('rejects A3 at an A4 shop', async () => {
+      await setServices({ printing: { enabled: true, maxPaperSize: 'a4', supportsColor: true, supportsBlackAndWhite: true, supportsDoubleSided: true } });
+      await expect(attempt({ pageSize: 'A3' })).rejects.toThrow(/cannot print A3/);
+      expect(await Order.countDocuments()).toBe(0);
+    });
+    it('rejects colour at a B&W shop', async () => {
+      await setServices({ printing: { enabled: true, maxPaperSize: 'a3', supportsColor: false, supportsBlackAndWhite: true, supportsDoubleSided: true } });
+      await expect(attempt({ color: 'color' })).rejects.toThrow(/black & white only/);
+      await expect(attempt({ color: 'mixed', colorPages: [1] })).rejects.toThrow(/black & white only/);
+    });
+    it('rejects double-sided when the shop prints single-sided only (the default)', async () => {
+      await expect(attempt({ sided: 'double' })).rejects.toThrow(/double-sided/);
+    });
+    it('rejects a binding type the shop has not enabled, and binding at a shop without it', async () => {
+      await expect(attempt({ service: 'binding' })).rejects.toThrow(/does not offer binding/);
+      await setServices({ binding: { enabled: true, types: { spiral: true, perfect: false, staple: false } } });
+      await expect(attempt({ service: 'binding', bindingType: 'perfect' })).rejects.toThrow(/perfect binding/);
+    });
+    it('rejects a disabled photo product, lamination and plastic file', async () => {
+      await setServices({ photo: { passport: true, idCard: false, miniPrints: false } });
+      await expect(attempt({ product: 'mini_prints' })).rejects.toThrow(/does not offer mini prints/);
+      await expect(attempt({ lamination: true })).rejects.toThrow(/lamination/);
+      await expect(attempt({ plasticFile: true })).rejects.toThrow(/plastic files/);
+    });
+    it('prices and stores the options a shop offers; binding without a type uses the shop’s first type', async () => {
+      await setServices({
+        binding: { enabled: true, types: { spiral: false, perfect: false, staple: true } },
+        lamination: { enabled: true, maxSize: 'a4' },
+        photo: { passport: true },
+      });
+      // 10 pages × ₹5 + stapling ₹10 + lamination 10 sheets × ₹20 (default) = ₹260
+      const r = await attempt({ service: 'binding', lamination: true });
+      expect(r.amounts.subtotal).toBe(26000);
+      const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+      expect(order.printingOptions.fileOptions[0]).toMatchObject({ pageSize: 'A4', bindingType: 'staple', lamination: true });
+      // Passport photos: 2 sheets × ₹50 (default sheet price)
+      const p = await attempt({ product: 'passport_photo', copies: 2, perSheet: 8 });
+      expect(p.amounts.subtotal).toBe(10000);
+    });
+    it('Legal prints at an A4 shop', async () => {
+      // The fixture sets A4 prices only; the model fills Legal with its defaults (₹2 B&W)
+      const r = await attempt({ pageSize: 'Legal' });
+      expect(r.amounts.subtotal).toBe(2000);
+      const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+      expect(order.printingOptions.pageSize).toBe('Legal');
+    });
+  });
+  describe('shops (which of the partner\'s shops prints it)', () => {
+    const colourFile = () => [{ receipt: receipt(10), pageSize: 'A4', color: 'color', sided: 'single', copies: 1 }];
+    const withShop = (shop: string | undefined, over: Record<string, unknown> = {}) =>
+      createPrintCheckout(user, checkoutInput({ delivery: { type: 'pickup', partnerId: shopId, ...(shop ? { shopId: shop } : {}) }, ...over }), 'http://x');
+    it('stores the chosen shop on the order', async () => {
+      const a = await createShopWithCode({ partnerId: shopId, name: 'A' });
+      await createShopWithCode({ partnerId: shopId, name: 'B' });
+      const r = await withShop(String(a._id));
+      const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+      expect(order.shopId).toBe(String(a._id));
+      expect(order.deliveryOption.shopId).toBe(String(a._id));
+    });
+    it('uses the only active shop when none is given (shop 1 is created for partners without shops)', async () => {
+      const r = await withShop(undefined);
+      const shops = await Shop.find({ partnerId: shopId }).lean();
+      expect(shops).toHaveLength(1);
+      expect((await Order.findOne({ orderId: r.orderId }).lean<any>()).shopId).toBe(String(shops[0]._id));
+    });
+    it('leaves the shop unset when the partner has several shops and none is given', async () => {
+      await createShopWithCode({ partnerId: shopId, name: 'A' });
+      await createShopWithCode({ partnerId: shopId, name: 'B' });
+      const r = await withShop(undefined);
+      expect((await Order.findOne({ orderId: r.orderId }).lean<any>()).shopId).toBeUndefined();
+    });
+    it('rejects a shop of another partner and a deactivated shop', async () => {
+      const other = await Partner.create({ userId: 'other', businessName: 'Other', isActive: true, location: { type: 'Point', coordinates: [77, 28] } });
+      const foreign = await createShopWithCode({ partnerId: String(other._id), name: 'Theirs' });
+      await expect(withShop(String(foreign._id))).rejects.toThrow(/not available/);
+      const closed = await createShopWithCode({ partnerId: shopId, name: 'Closed', isActive: false });
+      await expect(withShop(String(closed._id))).rejects.toThrow(/not available/);
+      expect(await Order.countDocuments()).toBe(0);
+    });
+    it('rejects options the shop switched off, though the partner offers them', async () => {
+      const bw = await createShopWithCode({ partnerId: shopId, name: 'B&W only', services: { printing: { supportsColor: false } } });
+      const colour = await createShopWithCode({ partnerId: shopId, name: 'Colour' });
+      await expect(withShop(String(bw._id), { files: colourFile() })).rejects.toThrow(/black & white only/);
+      await expect(withShop(String(colour._id), { files: colourFile() })).resolves.toMatchObject({ amounts: { subtotal: 10000 } });
+    });
+    it('a shop cannot add a service its partner does not offer', async () => {
+      const shop = await createShopWithCode({ partnerId: shopId, name: 'Eager', services: { printing: { supportsDoubleSided: true } } });
+      await expect(withShop(String(shop._id), { files: [{ receipt: receipt(10), pageSize: 'A4', color: 'bw', sided: 'double', copies: 1 }] })).rejects.toThrow(/double-sided/);
+    });
+  });
   describe('home delivery', () => {
     const address = { recipientName: 'B', recipientPhone: '98765 43210', address: 'X', city: 'C', state: 'S', pinCode: '110001' };
     // Shop at lng 77, lat 28; 0.01° of latitude ≈ 1.1 km
@@ -580,5 +675,39 @@ describe('template purchase', () => {
   it('refuses free templates', async () => {
     await DynamicTemplate.collection.insertOne({ id: 'free1', name: 'Free', isPaid: false, price: 0 });
     await expect(createTemplateCheckout(user, { idempotencyKey: 'tplkey-free00', templateId: 'free1', formData: {} }, 'http://x')).rejects.toThrow(/free/);
+  });
+});
+
+describe('cash on pickup ownership', () => {
+  beforeEach(async () => {
+    await Partner.updateOne({ _id: shopId }, { $set: { cod: { enabled: true, allowAtPickupPoints: false, maxOrderAmount: 200, cashFee: 0 } } });
+  });
+
+  it('stores the signed-in account as the owner and keeps a typed email only as contact info', async () => {
+    const r = await createPrintCheckout(
+      user,
+      checkoutInput({ paymentMethod: 'cod', customerInfo: { name: 'Buyer', phone: '9876543210', email: 'Someone.Else@Example.com' } }),
+      'http://localhost'
+    );
+    const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+    expect(order).toMatchObject({
+      status: 'pending_cod_approval',
+      userId: user.id,
+      customerInfo: { email: user.email },
+      contactEmail: 'someone.else@example.com',
+    });
+  });
+
+  it('a typed fake email cannot bypass a COD block on the signed-in account', async () => {
+    await User.create({ _id: user.id, name: 'Buyer', email: user.email, provider: 'email', codBlocked: true, failedCodCount: 1 });
+    await User.create({ name: 'Clean', email: 'clean@example.com', provider: 'email' });
+    await expect(
+      createPrintCheckout(
+        user,
+        checkoutInput({ paymentMethod: 'cod', customerInfo: { name: 'Buyer', phone: '9876543210', email: 'clean@example.com' } }),
+        'http://localhost'
+      )
+    ).rejects.toThrow(/Cash on pickup is disabled for your account/);
+    expect(await Order.countDocuments()).toBe(0);
   });
 });

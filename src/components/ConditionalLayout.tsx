@@ -35,6 +35,9 @@ export default function ConditionalLayout({ children }: ConditionalLayoutProps) 
     );
   }
 
+  // An order chat thread (/chat/<id>) is a full-height messenger screen with its own header
+  const isChatThread = /^\/chat\/[^/]+/.test(pathname);
+
   // For regular customer routes, show customer navbar and footer
   return (
     <>
@@ -46,11 +49,11 @@ export default function ConditionalLayout({ children }: ConditionalLayoutProps) 
         }}
       />
       <div className="min-h-screen flex flex-col">
-        <Navbar />
+        {isChatThread ? null : <Navbar />}
         <main id="main" className="flex-grow">
           {children}
         </main>
-        <Footer />
+        {isChatThread ? null : <Footer />}
       </div>
     </>
   );

@@ -21,6 +21,8 @@ interface PaymentStatus {
   amounts: { subtotal: number; fee: number; total: number };
   amountRefunded: number;
   paymentUrl?: string;
+  /** Set for orders placed in /chat: the customer goes back to that thread. */
+  chatConversationId?: string;
 }
 
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(2)}`;
@@ -75,6 +77,27 @@ export default function PaymentStatusPage() {
     return () => clearTimeout(t);
   }, [payment, load]);
 
+  // Chat orders (/chat): a payment popup reports back to the thread and closes; a full
+  // page redirect (popup blocked, or ?from=chat) returns to the conversation.
+  const chatId = payment?.chatConversationId;
+  const fromChat = search.get('from') === 'chat' || Boolean(chatId);
+  useEffect(() => {
+    if (!payment || !fromChat || payment.status === 'created') return;
+    if (typeof window !== 'undefined' && window.opener && window.opener !== window) {
+      try {
+        window.opener.postMessage({ type: 'fp:payment', referenceId: payment.referenceId, status: payment.status }, window.location.origin);
+        window.close();
+        return;
+      } catch {
+        // opener from another origin: fall through to the redirect
+      }
+    }
+    if (chatId) {
+      const t = setTimeout(() => router.replace(`/chat/${encodeURIComponent(chatId)}`), 1500);
+      return () => clearTimeout(t);
+    }
+  }, [payment, fromChat, chatId, router]);
+
   const continueTemplate = () => {
     if (!payment?.templateId) return;
     savePending({ templateId: payment.templateId, formData: (payment.formData ?? {}) as Record<string, string>, paymentRef: payment.referenceId });
@@ -113,7 +136,13 @@ export default function PaymentStatusPage() {
             {payment.purpose === 'print_order' ? (
               <>
                 <CardContent className="text-sm text-muted-foreground">We’ve sent your order to the print shop and emailed your invoice.</CardContent>
-                <CardFooter><Button asChild><Link href="/my-orders">View my orders</Link></Button></CardFooter>
+                <CardFooter>
+                  {chatId ? (
+                    <Button asChild><Link href={`/chat/${encodeURIComponent(chatId)}`}>Back to the chat</Link></Button>
+                  ) : (
+                    <Button asChild><Link href="/my-orders">View my orders</Link></Button>
+                  )}
+                </CardFooter>
               </>
             ) : (
               <CardFooter><Button onClick={continueTemplate}>Generate my document</Button></CardFooter>

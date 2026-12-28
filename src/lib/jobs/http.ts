@@ -5,6 +5,8 @@ import { resolvePartnerRequest } from '@/lib/authz';
 import { JobError } from '@/lib/jobs/service';
 import type { IPrintJob } from '@/models/PrintJob';
 import type { Logger } from 'pino';
+import { runInBackground } from '@/lib/push/background';
+import { markStationSeen } from '@/lib/push/notify';
 
 /**
  * Partner job API helpers. The device is the `did` in its access token (device
@@ -14,18 +16,27 @@ export async function partnerContext(request: Request): Promise<{ partnerId: str
   const resolved = await resolvePartnerRequest(request);
   if (resolved instanceof NextResponse) return resolved;
   // Device sign-in tokens carry the device id; legacy tokens send x-device-id
-  if (resolved.deviceId) return { partnerId: String(resolved.partner._id), deviceId: resolved.deviceId };
+  if (resolved.deviceId) {
+    // Station heartbeat: this app is running and syncing jobs, so it hears about new jobs
+    // over the socket and gets no new-order push (src/lib/push/notify.ts)
+    const deviceId = resolved.deviceId;
+    runInBackground('station heartbeat', () => markStationSeen(deviceId));
+    return { partnerId: String(resolved.partner._id), deviceId };
+  }
   const raw = request.headers.get('x-device-id')?.trim();
   const deviceId = raw && /^[A-Za-z0-9_.:-]{8,64}$/.test(raw) ? raw : undefined;
   return { partnerId: String(resolved.partner._id), deviceId };
 }
 
 /** What a device needs to show and print a job. */
-export function publicJob(job: IPrintJob) {
+export function publicJob(job: IPrintJob & { shopName?: string | null }) {
   return {
     jobId: job.jobId,
     orderId: job.orderId,
     status: job.status,
+    // The shop it was ordered at (only that shop's devices can claim it); null on older jobs
+    shopId: job.shopId ?? null,
+    shopName: job.shopName ?? null,
     deliveryType: job.deliveryType,
     deliveryNumber: job.deliveryNumber,
     files: job.files,
@@ -36,6 +47,9 @@ export function publicJob(job: IPrintJob) {
     claimedBy: job.claim?.deviceId,
     leaseUntil: job.claim?.leaseUntil,
     lastError: job.lastError,
+    needsAttention: job.needsAttention,
+    failureCount: job.failureCount ?? 0,
+    reprintCount: job.reprintCount ?? 0,
     createdAt: job.createdAt,
     printedAt: job.printedAt,
     printer: job.claim?.printer,

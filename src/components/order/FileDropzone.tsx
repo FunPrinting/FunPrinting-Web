@@ -1,14 +1,18 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { Loader2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ACCEPTED_FILES } from '@/lib/order/files';
 import { Button } from '@/components/ui/button';
 
-/** Drag and drop, or click to choose. `compact` is the "add more" version. */
-export function FileDropzone({ onFiles, busy, compact }: { onFiles: (files: File[]) => void; busy?: boolean; compact?: boolean }) {
-  const input = useRef<HTMLInputElement>(null);
+/**
+ * Drag and drop, or click to choose. `compact` is the "add more" version.
+ * `inputRef` lets another button open the same file chooser (the order page's service step).
+ */
+export function FileDropzone({ onFiles, busy, compact, inputRef }: { onFiles: (files: File[]) => void; busy?: boolean; compact?: boolean; inputRef?: RefObject<HTMLInputElement | null> }) {
+  const own = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? own;
   const [over, setOver] = useState(false);
 
   const pick = () => input.current?.click();

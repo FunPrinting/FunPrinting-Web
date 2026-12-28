@@ -30,17 +30,25 @@ export interface JobFile {
   name: string;
   mime?: string;
   pages?: number;
-  pageSize: 'A4' | 'A3';
+  pageSize: 'A4' | 'A3' | 'Legal';
   color: 'color' | 'bw' | 'mixed';
   sided: 'single' | 'double';
   copies: number;
   colorPages?: number[];
+  // Catalogue options (src/lib/catalog.ts) the shop has to carry out; absent on older jobs
+  product?: string;
+  bindingType?: 'spiral' | 'perfect' | 'staple';
+  lamination?: boolean;
+  plasticFile?: boolean;
+  perSheet?: number;
 }
 
 export interface JobEvent {
   at: Date;
   type: string;
   actor: string; // 'system', 'partner:<id>', 'device:<id>', 'admin:<email>', 'customer'
+  // Types include created, accepted, claimed, printing, printed, failed, released, cancelled,
+  // retried / reprinted / cancelled_by_shop / attention_dismissed (shop), resent / resent_forced (admin override)
   detail?: string;
 }
 
@@ -51,6 +59,8 @@ export interface IPrintJob {
   paymentRef?: string;
   deliveryType: 'pickup' | 'delivery';
   partnerId?: string;
+  /** The partner's shop the order was placed at (src/models/Shop.ts); only devices of that shop print it. Absent on older jobs. */
+  shopId?: string;
   acceptanceMode?: 'auto' | 'manual';
   status: JobStatus;
   files: JobFile[];
@@ -102,6 +112,10 @@ export interface IPrintJob {
   customerChoice?: { tokenHash: string; sentAt: Date };
   lastError?: string;
   needsAttention?: string;
+  /** Failed reports since the job was last put back in the queue (retry / reprint / resend). */
+  failureCount?: number;
+  /** Times the shop (or an admin override) sent a printed job to the printer again. */
+  reprintCount?: number;
   version: number;
   history: JobEvent[];
   createdAt: Date;
@@ -115,11 +129,16 @@ const fileSchema = new Schema<JobFile>(
     name: { type: String, required: true },
     mime: String,
     pages: Number,
-    pageSize: { type: String, enum: ['A4', 'A3'], default: 'A4' },
+    pageSize: { type: String, enum: ['A4', 'A3', 'Legal'], default: 'A4' },
     color: { type: String, enum: ['color', 'bw', 'mixed'], default: 'bw' },
     sided: { type: String, enum: ['single', 'double'], default: 'single' },
     copies: { type: Number, default: 1, min: 1 },
     colorPages: [Number],
+    product: String,
+    bindingType: { type: String, enum: ['spiral', 'perfect', 'staple'] },
+    lamination: Boolean,
+    plasticFile: Boolean,
+    perSheet: Number,
   },
   { _id: false }
 );
@@ -131,6 +150,7 @@ const printJobSchema = new Schema<IPrintJob>(
     paymentRef: String,
     deliveryType: { type: String, enum: ['pickup', 'delivery'], required: true },
     partnerId: String,
+    shopId: String,
     acceptanceMode: { type: String, enum: ['auto', 'manual'] },
     status: { type: String, enum: JOB_STATUSES, required: true },
     files: { type: [fileSchema], default: [] },
@@ -181,6 +201,8 @@ const printJobSchema = new Schema<IPrintJob>(
     customerChoice: { tokenHash: String, sentAt: Date },
     lastError: String,
     needsAttention: String,
+    failureCount: Number,
+    reprintCount: Number,
     version: { type: Number, default: 0 },
     history: {
       type: [new Schema<JobEvent>({ at: Date, type: String, actor: String, detail: String }, { _id: false })],

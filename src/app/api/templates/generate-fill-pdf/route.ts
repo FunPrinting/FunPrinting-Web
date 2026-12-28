@@ -38,7 +38,7 @@ async function convertInBackground(jobId: string, userId: string, filled: Buffer
 export async function POST(request: NextRequest) {
   const limited = await checkRateLimit(generationRateLimit, getClientIdentifier(request));
   if (limited) return limited;
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   const log = withRequestLogger(request, { userId: user.id });
 
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
     const { templateId, paymentRef } = body;
-    const access = await checkTemplateAccess(templateId, body.formData, paymentRef);
+    const access = await checkTemplateAccess(templateId, body.formData, paymentRef, user);
     if (access instanceof NextResponse) return access;
     counted = access;
     const formData = access.formData;

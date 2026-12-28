@@ -138,6 +138,18 @@ async function markOrderPaid(p: IPayment) {
     }
   }
   await closeOtherOpenLinks(p);
+  // Placed from a chat (/chat): post "Paid ✓" in that thread. Never fails the payment.
+  if (p.orderId) {
+    try {
+      const { notifyChatOrderPaid } = await import('@/lib/chatOrder/service');
+      await notifyChatOrderPaid(p.orderId, p.referenceId, p.amountPaid ?? p.amounts.total);
+    } catch (error) {
+      logger.warn({ err: error, orderId: p.orderId }, 'chat paid notice failed');
+    }
+    // Customer app notification (sent once per order)
+    const { pushOrderStatus } = await import('@/lib/push/notify');
+    pushOrderStatus(p.orderId, 'paid');
+  }
 }
 
 /** Once an order is paid, close its other open links so the customer can't pay twice. */

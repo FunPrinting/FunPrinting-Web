@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { jobStore } from '@/lib/jobStore';
-import { getSessionUser } from '@/lib/authz';
+import { getCustomerUser } from '@/lib/authz';
 
 /**
  * GET /api/templates/generation-status/[jobId]
  * Status of a template PDF conversion started by generate-fill-pdf. Jobs are kept
  * for an hour. A job is visible only to the user who started it.
  */
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ jobId: string }> }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ jobId: string }> }) {
   const { jobId } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(jobId || '')) {
     return NextResponse.json({ success: false, error: 'Invalid job ID' }, { status: 400 });
@@ -18,7 +18,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ success: false, status: 'failed', error: 'This job has expired. Please generate the document again.' }, { status: 404 });
     }
     if (job.userId) {
-      const user = await getSessionUser().catch(() => null);
+      const user = await getCustomerUser(request);
       if (!user || user.id !== job.userId) {
         return NextResponse.json({ success: false, error: 'Job not found' }, { status: 404 });
       }

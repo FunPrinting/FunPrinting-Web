@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
 import { Bike, Building2, Check, ChevronDown, List, Loader2, LocateFixed, Map as MapIcon, MapPin, Phone, Store, Truck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { estimateAtShop, type OrderFile } from '@/lib/order/files';
@@ -9,10 +8,8 @@ import type { PartnerPricing } from '@/lib/payments/quote';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
-const MapComponent = dynamic(() => import('@/components/MapComponent'), {
-  ssr: false,
-  loading: () => <Skeleton className="h-[500px] w-full rounded-xl" />,
-});
+import FpMap from '@/components/maps/FpMap';
+import { deliveryPointMarkerId, partnersToMarkers, shopMarkerId } from '@/lib/maps/helpers';
 
 /** What a shop offers for home delivery (from /api/partners/nearby). */
 export interface ShopDeliverySummary {
@@ -21,7 +18,12 @@ export interface ShopDeliverySummary {
 }
 
 export interface ShopChoice {
+  /** The partner's id (checkout delivery.partnerId). */
   id: string;
+  /** The partner's shop that prints the order (checkout delivery.shopId); unset for delivery points. */
+  shopId?: string;
+  /** That shop's QR code (/s/<code>), when known: its own services and prices. */
+  code?: string;
   name: string;
   deliveryPoint?: string;
   delivery?: ShopDeliverySummary;
@@ -38,9 +40,21 @@ interface DeliveryPoint {
   isActive: boolean;
 }
 
+/** One physical shop of a partner (/api/partners/nearby partners[].shops). */
+interface NearbyShop {
+  shopId: string;
+  code: string;
+  name: string;
+  address?: { street?: string; city?: string };
+  location?: { coordinates: [number, number] } | null;
+  phone?: string | null;
+  distance?: number;
+}
+
 interface Shop {
   _id: string;
   businessName: string;
+  shops?: NearbyShop[];
   location: { coordinates: [number, number] };
   address: { street?: string; city?: string };
   pricing?: any;
@@ -56,6 +70,13 @@ export interface PickupLocationItem {
   key: string;
   type: 'shop' | 'point';
   partnerId: string;
+  shopId?: string;
+  /** The shop's code (shops only). */
+  code?: string;
+  /** Which map marker group this location belongs to (a shop; points go with the partner's first shop). */
+  mapId: string;
+  /** The partner has more than one shop. */
+  multiShop?: boolean;
   partnerName: string;
   name: string;
   address: string;
@@ -71,10 +92,30 @@ export interface PickupLocationItem {
 const FALLBACK_PRICING: PartnerPricing = { perPageBW: 2, perPageColor: 5, binding: 30 };
 const PAGE_SIZE = 10;
 
+const sameLocation = (loc: PickupLocationItem, value?: ShopChoice) =>
+  Boolean(value) &&
+  loc.partnerId === value!.id &&
+  (loc.type === 'point'
+    ? loc.deliveryPoint === value!.deliveryPoint
+    : !value!.deliveryPoint && (!value!.shopId || !loc.shopId || loc.shopId === value!.shopId));
+
+const toChoice = (loc: PickupLocationItem): ShopChoice => ({
+  id: loc.partnerId,
+  shopId: loc.shopId,
+  code: loc.code,
+  name: loc.type === 'shop' ? loc.name : loc.partnerName,
+  deliveryPoint: loc.deliveryPoint,
+  delivery: loc.delivery,
+  distance: loc.distance,
+  address: loc.address,
+});
+
 /**
- * Pickup locations list (Option A: displays each main shop and each pickup point directly).
+ * Pickup locations list: one card per shop of each partner, and one per delivery point.
+ * `autoSelect` (default on) picks the first location when nothing is chosen; the order
+ * page turns it off when the customer came from a shop's QR link.
  */
-export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; value?: ShopChoice; onChange: (choice: ShopChoice, printingPrice: number | null) => void }) {
+export function ShopPicker({ files, value, onChange, autoSelect = true }: { files: OrderFile[]; value?: ShopChoice; onChange: (choice: ShopChoice, printingPrice: number | null) => void; autoSelect?: boolean }) {
   const [where, setWhere] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(true);
   const [shops, setShops] = useState<Shop[] | null>(null);
@@ -152,23 +193,50 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
     shops.forEach((s) => {
       const price = estimateAtShop(files, s.pricing ?? FALLBACK_PRICING) ?? undefined;
       const shopAddr = [s.address?.street, s.address?.city].filter(Boolean).join(', ');
+      const multiShop = (s.shops?.length ?? 0) > 1;
+      const firstMapId = s.shops?.[0]?.shopId ?? s._id;
 
-      // 1. The main print shop workshop
-      items.push({
-        key: `${s._id}-main`,
-        type: 'shop',
-        partnerId: s._id,
-        partnerName: s.businessName,
-        name: s.businessName,
-        address: shopAddr || 'Shop address',
-        contactNumber: s.phoneNumbers?.[0],
-        deliveryPoint: undefined,
-        distance: s.distance,
-        delivery: s.delivery,
-        pricing: s.pricing,
-        servicesOffered: s.servicesOffered,
-        calculatedPrice: price,
-      });
+      // 1. Each of the partner's shops (older API responses: the partner itself)
+      if (s.shops?.length) {
+        s.shops.forEach((shop) => {
+          items.push({
+            key: `${s._id}-shop-${shop.shopId}`,
+            type: 'shop',
+            partnerId: s._id,
+            shopId: shop.shopId,
+            code: shop.code,
+            mapId: shop.shopId,
+            multiShop,
+            partnerName: s.businessName,
+            name: shop.name,
+            address: [shop.address?.street, shop.address?.city].filter(Boolean).join(', ') || shopAddr || 'Shop address',
+            contactNumber: shop.phone || s.phoneNumbers?.[0],
+            deliveryPoint: undefined,
+            distance: shop.distance,
+            delivery: s.delivery,
+            pricing: s.pricing,
+            servicesOffered: s.servicesOffered,
+            calculatedPrice: price,
+          });
+        });
+      } else {
+        items.push({
+          key: `${s._id}-main`,
+          type: 'shop',
+          partnerId: s._id,
+          mapId: s._id,
+          partnerName: s.businessName,
+          name: s.businessName,
+          address: shopAddr || 'Shop address',
+          contactNumber: s.phoneNumbers?.[0],
+          deliveryPoint: undefined,
+          distance: s.distance,
+          delivery: s.delivery,
+          pricing: s.pricing,
+          servicesOffered: s.servicesOffered,
+          calculatedPrice: price,
+        });
+      }
 
       // 2. Each active delivery point
       (s.deliveryPoints || []).forEach((dp) => {
@@ -177,6 +245,7 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
           key: `${s._id}-dp-${dp.name}`,
           type: 'point',
           partnerId: s._id,
+          mapId: firstMapId,
           partnerName: s.businessName,
           name: dp.name,
           address: `Pickup Point · Delivered by ${s.businessName}`,
@@ -201,33 +270,23 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
 
   // Auto pre-select first location if nothing is selected yet
   useEffect(() => {
-    if (!value && allLocations.length > 0) {
+    if (autoSelect && !value && allLocations.length > 0) {
       const first = allLocations[0];
-      onChange(
-        {
-          id: first.partnerId,
-          name: first.partnerName,
-          deliveryPoint: first.deliveryPoint,
-          delivery: first.delivery,
-          distance: first.distance,
-          address: first.address,
-        },
-        first.calculatedPrice ?? null
-      );
+      onChange(toChoice(first), first.calculatedPrice ?? null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when locations load
-  }, [allLocations.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run when locations load (or auto-select is switched on)
+  }, [allLocations.length, autoSelect]);
 
   // Keep parent's selected location updated when file options or prices change
-  const selectedLoc = allLocations.find(
-    (loc) => loc.partnerId === value?.id && (loc.deliveryPoint ? loc.deliveryPoint === value?.deliveryPoint : !value?.deliveryPoint)
-  );
+  const selectedLoc = allLocations.find((loc) => sameLocation(loc, value));
 
   useEffect(() => {
     if (selectedLoc && value) {
       onChange(
         {
           ...value,
+          // A choice made before the shop list loaded (QR link) learns its delivery options here
+          delivery: value.delivery ?? selectedLoc.delivery,
           distance: selectedLoc.distance,
           address: selectedLoc.address,
         },
@@ -235,21 +294,39 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedLoc?.calculatedPrice, files.length]);
+  }, [selectedLoc?.key, selectedLoc?.calculatedPrice, files.length]);
 
   const chooseLocation = (loc: PickupLocationItem) => {
-    onChange(
-      {
-        id: loc.partnerId,
-        name: loc.partnerName,
-        deliveryPoint: loc.deliveryPoint,
-        delivery: loc.delivery,
-        distance: loc.distance,
-        address: loc.address,
-      },
-      loc.calculatedPrice ?? null
-    );
+    onChange(toChoice(loc), loc.calculatedPrice ?? null);
   };
+
+  // Map markers: one per shop; a partner's delivery points hang off its first shop
+  const mapPartners = useMemo(
+    () =>
+      (shops ?? []).flatMap((s) => {
+        const calculatedPrice = estimateAtShop(files, s.pricing ?? FALLBACK_PRICING) ?? undefined;
+        if (!s.shops?.length) return [{ ...s, calculatedPrice }];
+        return s.shops.map((shop, i) => ({
+          ...s,
+          _id: shop.shopId,
+          businessName: shop.name,
+          code: shop.code,
+          address: shop.address ?? s.address,
+          location: shop.location?.coordinates?.length === 2 ? { coordinates: shop.location.coordinates } : s.location,
+          deliveryPoints: i === 0 ? s.deliveryPoints : [],
+          calculatedPrice,
+        }));
+      }),
+    [shops, files]
+  );
+
+  const mapMarkers = useMemo(() => partnersToMarkers(mapPartners), [mapPartners]);
+  const selectedMapId = selectedLoc?.mapId ?? value?.shopId ?? value?.id;
+  const selectedMarkerId = selectedMapId
+    ? value?.deliveryPoint
+      ? deliveryPointMarkerId(selectedMapId, value.deliveryPoint)
+      : shopMarkerId(selectedMapId)
+    : null;
 
   // Pagination for Option A (10 locations per page)
   const totalLocations = allLocations.length;
@@ -304,23 +381,20 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
 
       {/* Map View */}
       {view === 'map' ? (
-        <div className="overflow-hidden rounded-xl border">
-          <MapComponent
-            userLocation={where ? [where.lat, where.lng] : undefined}
-            partners={(shops ?? []).map((s) => ({
-              ...s,
-              calculatedPrice: estimateAtShop(files, s.pricing ?? FALLBACK_PRICING) ?? undefined,
-            }))}
-            onSelectPartner={(partner, dpName) => {
-              const target = allLocations.find(
-                (l) => l.partnerId === partner._id && (dpName ? l.deliveryPoint === dpName : !l.deliveryPoint)
-              );
-              if (target) chooseLocation(target);
-            }}
-            selectedPartnerId={value?.id}
-            selectedDeliveryPoint={value?.deliveryPoint}
-          />
-        </div>
+        <FpMap
+          height={500}
+          markers={mapMarkers}
+          userLocation={where}
+          selectedId={selectedMarkerId}
+          onMarkerClick={(marker) => {
+            const target = allLocations.find(
+              (l) => l.mapId === marker.refId && (marker.deliveryPoint ? l.deliveryPoint === marker.deliveryPoint : l.type === 'shop')
+            );
+            if (target) chooseLocation(target);
+          }}
+          ariaLabel="Map of pickup locations. Choose a pin to pick that location."
+          fallbackAddress={selectedLoc?.address}
+        />
       ) : shops === null ? (
         <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
       ) : !paginatedLocations.length ? (
@@ -337,9 +411,7 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
         /* List View (Option A: Direct listing of each shop and delivery point) */
         <ul className="space-y-3">
           {paginatedLocations.map((loc) => {
-            const isSelected = value?.id === loc.partnerId && (
-              loc.type === 'point' ? value?.deliveryPoint === loc.deliveryPoint : !value?.deliveryPoint
-            );
+            const isSelected = sameLocation(loc, value);
             const expanded = open === loc.key;
 
             return (
@@ -361,7 +433,7 @@ export function ShopPicker({ files, value, onChange }: { files: OrderFile[]; val
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                           <Building2 className="size-3" aria-hidden />
-                          Main Workshop
+                          {loc.multiShop ? 'Print Shop' : 'Main Workshop'}
                         </span>
                       )}
                       {isSelected ? (

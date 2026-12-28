@@ -69,15 +69,20 @@ test.describe('admin', () => {
     expect(post?.body).toEqual({ action: 'cancel', reason: 'The shop is closed today.', refund: true, force: false });
   });
 
-  test('manual status change sends the new status', async ({ page }) => {
+  test('emergency status override sends the new status with a reason', async ({ page }) => {
     await signIn(page, ADMIN);
     const order = await api(page, `**/api/admin/orders/${ORDER._id}`, (req) => (req.method() === 'PATCH' ? { success: true } : { success: true, order: ORDER }));
     await api(page, `**/api/admin/orders/${ORDER.orderId}/job`, { success: true, job: null });
 
     await page.goto(`/admin/orders/${ORDER._id}`);
+    // The print job panel has its own override (resend); the status one comes second
+    await page.locator('summary', { hasText: 'Emergency override' }).last().click();
     await page.getByLabel('Set status').click();
     await page.getByRole('option', { name: 'Printed' }).click();
-    await page.getByRole('button', { name: 'Apply' }).click();
-    await expect.poll(() => order.find((c) => c.method === 'PATCH')?.body).toEqual({ status: 'printed' });
+    const button = page.getByRole('button', { name: 'Override status' });
+    await expect(button).toBeDisabled();
+    await page.locator('#status-override-reason').fill('Shop confirmed by phone');
+    await button.click();
+    await expect.poll(() => order.find((c) => c.method === 'PATCH')?.body).toEqual({ status: 'printed', overrideReason: 'Shop confirmed by phone' });
   });
 });

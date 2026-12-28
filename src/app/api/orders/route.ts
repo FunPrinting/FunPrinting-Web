@@ -15,7 +15,7 @@ import { requireUser, isAdminSession } from '@/lib/authz';
 let lastSweep = 0;
 
 export async function GET(request: NextRequest) {
-  const auth = await requireUser();
+  const auth = await requireUser(request);
   if (auth instanceof NextResponse) return auth;
 
   try {

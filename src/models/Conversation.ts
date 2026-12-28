@@ -28,6 +28,10 @@ export interface IConversation {
   aiPausedUntil?: Date;
   needsHumanAttention?: boolean;
   escalationReason?: string;
+  /** Last assistant reply; claimed atomically so racing requests post only one (src/lib/chat/limits.ts). */
+  lastBotReplyAt?: Date;
+  /** Gemini calls today (IST day), capped per conversation (src/lib/chat/limits.ts). */
+  aiUsage?: { day: string; count: number };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -57,6 +61,8 @@ const conversationSchema = new Schema<IConversation>(
     aiPausedUntil: Date,
     needsHumanAttention: { type: Boolean, default: false },
     escalationReason: String,
+    lastBotReplyAt: Date,
+    aiUsage: { _id: false, day: String, count: { type: Number, default: 0 } },
   },
   { timestamps: true }
 );
