@@ -17,6 +17,7 @@ import { FileDropzone } from '@/components/order/FileDropzone';
 import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
 import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
+import { presetForProduct } from '@/lib/order/productPreset';
 import { addToCart, dataUrlToFile, fileToDataUrl, generateCartId, getCart, getCartItem, removeFromCart, updateCartItem, type CartItem } from '@/lib/cartUtils';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -115,6 +116,10 @@ function OrderPageContent() {
   const [priceChange, setPriceChange] = useState<PriceChange | null>(null);
   const [editingCartId, setEditingCartId] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
+  // Arriving from a shop's QR link (/s/<code> → /order?shop=<code>&product=<id>): that shop is chosen
+  const shopCode = search.get('shop');
+  const [shopFromLink, setShopFromLink] = useState<'loading' | 'pinned' | 'off'>(shopCode ? 'loading' : 'off');
+  const productPreset = useMemo(() => presetForProduct(search.get('product')), [search]);
   // Cart items loaded by "Checkout": removed from the cart once payment starts
   const fromCart = useRef<string[]>([]);
   const receipts = useRef(new Map<string, string>());
@@ -238,7 +243,8 @@ function OrderPageContent() {
   }, [isAuthenticated, user]);
 
   // ── Adding documents ───────────────────────────────��───────────────
-  const addFiles = useCallback(async (list: File[], options?: Partial<PrintOptions>) => {
+  const addFiles = useCallback(async (list: File[], explicit?: Partial<PrintOptions>) => {
+    const options = explicit ?? productPreset ?? undefined;
     const room = MAX_FILES - filesRef.current.length;
     if (room <= 0) return toast.error(`You can add up to ${MAX_FILES} documents per order.`);
     if (list.length > room) toast.error(`Only the first ${room} documents were added (${MAX_FILES} per order).`);
@@ -272,7 +278,7 @@ function OrderPageContent() {
         uploadSingleFile(doc.id, doc.file).catch(() => {});
       }
     }
-  }, [isAuthenticated, uploadSingleFile]);
+  }, [isAuthenticated, uploadSingleFile, productPreset]);
 
   const updateFile = (id: string, patch: Partial<PrintOptions>) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
 
@@ -296,6 +302,29 @@ function OrderPageContent() {
     uploadPromises.current.clear();
     filesRef.current.forEach((f) => URL.revokeObjectURL(f.previewUrl));
   }, []);
+
+  // ── Arriving from a shop's QR link ──────────────────────────────────
+  useEffect(() => {
+    if (!shopCode) return;
+    let stale = false;
+    fetch(`/api/shops/${encodeURIComponent(shopCode)}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (stale) return;
+        if (!data?.success) throw new Error(data?.error);
+        const s = data.shop;
+        setShop({ id: s.partnerId, shopId: s.id, name: s.name, address: [s.address?.street, s.address?.city].filter(Boolean).join(', ') || undefined });
+        setShopFromLink('pinned');
+      })
+      .catch(() => {
+        if (stale) return;
+        toast.error('We could not find that shop. Choose a shop near you instead.');
+        setShopFromLink('off');
+      });
+    return () => {
+      stale = true;
+    };
+  }, [shopCode]);
 
   // ── Arriving from elsewhere: Google sign-in, cart, a template ───────
   useEffect(() => {
@@ -495,11 +524,17 @@ function OrderPageContent() {
             copies: f.copies,
             colorPages: f.color === 'mixed' ? colorPagesOf(f) : undefined,
             service: f.finishing,
+            product: f.product,
+            bindingType: f.finishing === 'binding' ? f.bindingType : undefined,
+            lamination: f.lamination || undefined,
+            plasticFile: f.plasticFile || undefined,
+            perSheet: f.perSheet,
           })),
           delivery: {
             ...delivery,
             type: delivery.type,
             partnerId: shop!.id,
+            shopId: shop!.deliveryPoint ? undefined : shop!.shopId,
             partnerDeliveryPoint: shop!.deliveryPoint,
             speed: delivery.type === 'delivery' ? speed : undefined,
             ...(delivery.type === 'pickup' && scheduledSlot ? { scheduledSlot } : {}),
@@ -639,11 +674,25 @@ function OrderPageContent() {
                 </div>
               </CardHeader>
               <CardContent>
+                {shopFromLink === 'pinned' && shop ? (
+                  <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Store className="size-4 shrink-0 text-primary" aria-hidden />
+                      <span className="truncate">Printing at <strong>{shop.name}</strong></span>
+                    </span>
+                    <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={() => setShopFromLink('off')}>
+                      Change
+                    </Button>
+                  </div>
+                ) : null}
+                {/* Stays mounted while a QR-link shop is shown, so it still prices the order */}
+                <div className={cn(shopFromLink === 'pinned' && 'hidden')}>
                 <ShopPicker
                   files={files}
+                  autoSelect={shopFromLink === 'off'}
                   value={shop}
                   onChange={(choice, price) => {
-                    const changed = choice.id !== shop?.id || choice.deliveryPoint !== shop?.deliveryPoint;
+                    const changed = choice.id !== shop?.id || choice.shopId !== shop?.shopId || choice.deliveryPoint !== shop?.deliveryPoint;
                     setShop(choice);
                     setPrintingPrice(price);
                     if (changed) {
@@ -659,6 +708,7 @@ function OrderPageContent() {
                     }
                   }}
                 />
+                </div>
                 {shop?.deliveryPoint ? (
                   <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-foreground">
                     <span className="flex items-center gap-2">

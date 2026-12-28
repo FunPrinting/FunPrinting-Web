@@ -2,6 +2,39 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import Partner from '@/models/Partner';
 import { courierReady } from '@/lib/delivery/options';
+import { effectiveShopServices, type ServicesOffered } from '@/lib/catalog';
+import { getShopsForPartners } from '@/lib/shops/service';
+import type { IShop } from '@/models/Shop';
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Starting prices at a shop (rupees; null where the shop does not offer it). Prices are the partner's. */
+function pricingSummary(pricing: any, s: ServicesOffered) {
+  const a4 = pricing?.printing?.a4;
+  const binding = typeof pricing?.binding === 'number' ? pricing.binding : (['spiral', 'staple', 'perfect'] as const).filter((t) => s.binding.types[t]).map((t) => num(pricing?.binding?.[t])).find((v) => v !== null) ?? null;
+  return {
+    bwPage: s.printing.enabled && s.printing.supportsBlackAndWhite ? num(a4?.blackAndWhite?.singleSided) ?? num(pricing?.perPageBW) : null,
+    colorPage: s.printing.enabled && s.printing.supportsColor ? num(a4?.color?.singleSided) ?? num(pricing?.perPageColor) : null,
+    binding: s.binding.enabled ? binding : null,
+  };
+}
+
+/** A shop meets the order's needs (same filters as the partner query, on the shop's own services). */
+function shopMeets(s: ServicesOffered, need: { color: boolean; binding: boolean; a3: boolean }) {
+  return (!need.color || s.printing.supportsColor) && (!need.binding || s.binding.enabled) && (!need.a3 || s.printing.maxPaperSize === 'a3');
+}
+
+/**
+ * GET /api/partners/nearby?lat&lng&color&binding&a3&page&limit
+ *
+ * → { success, hasLocation, count, partners, shops, deliveryPoints, pagination }
+ * - partners: as before (each partner's profile fields, distance, deliveryPoints, delivery),
+ *   plus `shops`: that partner's active shops meeting the filters.
+ * - shops: every shop of the listed partners, closest first:
+ *   { partnerId, shopId, code, name, businessName, address, location, phone, openHours,
+ *     distance, services (effective), pricing (partner's), pricingSummary, delivery }
+ * - deliveryPoints: the listed partners' active delivery points, with partnerId.
+ */
 
 export async function GET(request: Request) {
   try {
@@ -40,6 +73,27 @@ export async function GET(request: Request) {
       return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
     };
 
+    const need = { color: reqColor, binding: reqBinding, a3: reqA3 };
+    const formatShop = (p: any, shop: IShop, services: ServicesOffered, userLat?: number, userLng?: number) => {
+      const sLat = shop.location?.coordinates?.[1];
+      const sLng = shop.location?.coordinates?.[0];
+      const distance = userLat !== undefined && userLng !== undefined && sLat && sLng ? calculateDistance(userLat, userLng, sLat, sLng) : undefined;
+      return {
+        partnerId: String(p._id),
+        shopId: String(shop._id),
+        code: shop.code,
+        name: shop.name,
+        businessName: p.businessName,
+        address: shop.address ?? {},
+        location: shop.location ?? null,
+        phone: shop.phone ?? null,
+        openHours: shop.openHours ?? null,
+        distance,
+        services,
+        pricing: p.pricing,
+        pricingSummary: pricingSummary(p.pricing, services),
+      };
+    };
     const formatPartner = (p: any, userLat?: number, userLng?: number) => {
       const pLat = p.location?.coordinates?.[1] || 0;
       const pLng = p.location?.coordinates?.[0] || 0;
@@ -100,12 +154,27 @@ export async function GET(request: Request) {
         .lean();
     }
 
-    // Format and calculate distances
-    const partnersList = partners.map((p) => formatPartner(p, latitude, longitude));
+    // Each partner's shops (shop 1 is created from the profile if the partner has none yet),
+    // narrowed to shops that offer what the order needs
+    const shopsByPartner = await getShopsForPartners(partners as any[]);
+    const partnersList = partners
+      .map((p: any) => {
+        const formatted = formatPartner(p, latitude, longitude);
+        const delivery = formatted.delivery;
+        const shops = (shopsByPartner.get(String(p._id)) ?? [])
+          .map((shop) => ({ shop, services: effectiveShopServices(p, shop) }))
+          .filter(({ services }) => shopMeets(services, need))
+          .map(({ shop, services }) => ({ ...formatShop(p, shop, services, latitude, longitude), delivery }));
+        if (hasLocation) shops.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+        return { ...formatted, shops };
+      })
+      // A partner whose shops all switched off what the order needs is not listed
+      .filter((p) => p.shops.length > 0);
 
-    // Sort by shop distance if location is provided
+    // Sort by the closest shop if location is provided
+    const closest = (p: (typeof partnersList)[number]) => Math.min(p.distance ?? Infinity, ...p.shops.map((s: { distance?: number }) => s.distance ?? Infinity));
     if (hasLocation) {
-      partnersList.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+      partnersList.sort((a, b) => closest(a) - closest(b));
     }
 
     const totalCount = partnersList.length;
@@ -117,6 +186,8 @@ export async function GET(request: Request) {
       hasLocation,
       count: paginatedPartners.length,
       partners: paginatedPartners,
+      shops: paginatedPartners.flatMap((p) => p.shops).sort((a, b) => (hasLocation ? (a.distance ?? Infinity) - (b.distance ?? Infinity) : 0)),
+      deliveryPoints: paginatedPartners.flatMap((p) => p.deliveryPoints.map((dp: any) => ({ ...dp, partnerId: String(p._id), businessName: p.businessName }))),
       pagination: {
         total: totalCount,
         page,
