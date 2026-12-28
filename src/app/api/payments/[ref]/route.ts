@@ -3,6 +3,7 @@ import { getSessionUser, isAdminSession } from '@/lib/authz';
 import { withRequestLogger } from '@/lib/logger';
 import connectDB from '@/lib/mongodb';
 import Payment, { type IPayment } from '@/models/Payment';
+import Order from '@/models/Order';
 import { syncPaymentFromRazorpay } from '@/lib/payments/reconcile';
 import { runFulfilment } from '@/lib/payments/fulfil';
 
@@ -71,6 +72,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     after(() => runFulfilment(referenceId).then(() => undefined).catch((error) => log.error({ err: error }, 'fulfilment retry failed')));
   }
 
+  // Orders placed in a chat: the status page sends the customer back to that thread
+  const chatConversationId =
+    p.purpose === 'print_order' && p.orderId
+      ? (await Order.findOne({ orderId: p.orderId }).select('chatConversationId').lean<{ chatConversationId?: string } | null>())?.chatConversationId
+      : undefined;
   const linkUsable = p.status === 'created' && Boolean(p.razorpay.shortUrl) && new Date(p.expiresAt).getTime() > now;
   return NextResponse.json({
     success: true,
@@ -89,6 +95,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       expiresAt: p.expiresAt,
       paymentUrl: linkUsable ? p.razorpay.shortUrl : undefined,
       fulfilled: Boolean(p.fulfilment?.completedAt),
+      chatConversationId,
       needsReview: admin ? p.needsReview : undefined,
     },
   });
