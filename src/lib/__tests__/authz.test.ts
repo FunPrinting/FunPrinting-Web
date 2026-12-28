@@ -8,6 +8,7 @@ vi.mock('next-auth', () => ({ getServerSession: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
 
 import { canAccessOrder, isAdminSession, requirePartnerToken } from '@/lib/authz';
+import { orderOwnerUserFilter } from '@/lib/orderOwner';
 
 const SECRET = 'test-secret-at-least-16-chars';
 const PARTNER_ID = 'a'.repeat(24);
@@ -129,5 +130,20 @@ describe('canAccessOrder', () => {
     expect(canAccessOrder({ id: 'y', email: 'other@example.com', role: 'customer' }, order)).toBe(false);
     expect(canAccessOrder(owner, { customerInfo: {} })).toBe(false);
     expect(canAccessOrder(null, order)).toBe(false);
+  });
+
+  it('uses Order.userId when present, so the stored email alone does not grant access', () => {
+    vi.stubEnv('ADMIN_EMAILS', '');
+    const placed = { userId: USER_ID, customerInfo: { email: 'owner@example.com' } };
+    expect(canAccessOrder(owner, placed)).toBe(true);
+    expect(canAccessOrder({ id: 'someone-else', email: 'owner@example.com', role: 'customer' }, placed)).toBe(false);
+  });
+});
+
+describe('orderOwnerUserFilter', () => {
+  it('targets the placing account by id, falling back to the stored email for older orders', () => {
+    expect(orderOwnerUserFilter({ userId: '64b7f0c2a1e4d5f6a7b8c9d0', customerInfo: { email: 'x@example.com' } })).toEqual({ _id: '64b7f0c2a1e4d5f6a7b8c9d0' });
+    expect(orderOwnerUserFilter({ customerInfo: { email: ' Old@Example.com ' } })).toEqual({ email: 'old@example.com' });
+    expect(orderOwnerUserFilter({ customerInfo: {} })).toBeNull();
   });
 });

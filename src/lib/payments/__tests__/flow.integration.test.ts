@@ -582,3 +582,37 @@ describe('template purchase', () => {
     await expect(createTemplateCheckout(user, { idempotencyKey: 'tplkey-free00', templateId: 'free1', formData: {} }, 'http://x')).rejects.toThrow(/free/);
   });
 });
+
+describe('cash on pickup ownership', () => {
+  beforeEach(async () => {
+    await Partner.updateOne({ _id: shopId }, { $set: { cod: { enabled: true, allowAtPickupPoints: false, maxOrderAmount: 200, cashFee: 0 } } });
+  });
+
+  it('stores the signed-in account as the owner and keeps a typed email only as contact info', async () => {
+    const r = await createPrintCheckout(
+      user,
+      checkoutInput({ paymentMethod: 'cod', customerInfo: { name: 'Buyer', phone: '9876543210', email: 'Someone.Else@Example.com' } }),
+      'http://localhost'
+    );
+    const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+    expect(order).toMatchObject({
+      status: 'pending_cod_approval',
+      userId: user.id,
+      customerInfo: { email: user.email },
+      contactEmail: 'someone.else@example.com',
+    });
+  });
+
+  it('a typed fake email cannot bypass a COD block on the signed-in account', async () => {
+    await User.create({ _id: user.id, name: 'Buyer', email: user.email, provider: 'email', codBlocked: true, failedCodCount: 1 });
+    await User.create({ name: 'Clean', email: 'clean@example.com', provider: 'email' });
+    await expect(
+      createPrintCheckout(
+        user,
+        checkoutInput({ paymentMethod: 'cod', customerInfo: { name: 'Buyer', phone: '9876543210', email: 'clean@example.com' } }),
+        'http://localhost'
+      )
+    ).rejects.toThrow(/Cash on pickup is disabled for your account/);
+    expect(await Order.countDocuments()).toBe(0);
+  });
+});

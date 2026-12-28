@@ -14,6 +14,7 @@
 import { getServerSession } from 'next-auth';
 import { NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
+import { isOrderOwner, type OrderOwnerFields } from '@/lib/orderOwner';
 import { authOptions } from '@/lib/auth';
 import { logger } from '@/lib/logger';
 
@@ -152,17 +153,16 @@ export function requirePartnerToken(
 }
 
 /**
- * True if the session user may view this order: admin, or the order's customer
- * (orders store the owner as customerInfo.email; there is no userId on Order).
+ * True if the session user may view this order: admin, or the account that placed it
+ * (Order.userId, falling back to customerInfo.email for older orders; see lib/orderOwner).
  */
 export function canAccessOrder(
   user: SessionUser | null | undefined,
-  order: { customerInfo?: { email?: string | null } | null } | null | undefined
+  order: OrderOwnerFields | null | undefined
 ): boolean {
   if (!user || !order) return false;
   if (isAdminSession(user)) return true;
-  const ownerEmail = order.customerInfo?.email?.trim().toLowerCase();
-  return Boolean(ownerEmail && ownerEmail === user.email.toLowerCase());
+  return isOrderOwner(user, order);
 }
 
 /**

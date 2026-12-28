@@ -6,8 +6,13 @@ export interface IOrder {
   customerInfo: {
     name: string;
     phone: string;
+    /** Owner identity: the signed-in account's email (see src/lib/orderOwner.ts). */
     email: string;
   };
+  /** User._id of the signed-in account that placed the order. Missing on older orders. */
+  userId?: string;
+  /** Email the customer typed at checkout, when it differs from the account email. */
+  contactEmail?: string;
   orderType: 'file' | 'template';
   fileURL?: string; // Legacy: single file URL (for backward compatibility)
   fileURLs?: string[]; // Array of file URLs for multiple files
@@ -179,6 +184,8 @@ const orderSchema = new mongoose.Schema<IOrder>({
     phone: { type: String, required: true },
     email: { type: String, required: true },
   },
+  userId: { type: String, required: false },
+  contactEmail: { type: String, required: false },
   orderType: {
     type: String,
     enum: ['file', 'template'],

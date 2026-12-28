@@ -280,7 +280,13 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       : undefined;
   const orderDoc = new Order({
     checkoutKey: input.idempotencyKey,
-    customerInfo: { ...input.customerInfo, email: input.customerInfo.email.toLowerCase() },
+    // The owner is the signed-in account (COD eligibility and no-show penalties use it);
+    // a different email typed into the form is kept only as contact info.
+    customerInfo: { ...input.customerInfo, email: user.email.toLowerCase() },
+    ...(/^[0-9a-fA-F]{24}$/.test(user.id) ? { userId: user.id } : {}),
+    ...(input.customerInfo.email.toLowerCase() !== user.email.toLowerCase()
+      ? { contactEmail: input.customerInfo.email.toLowerCase() }
+      : {}),
     orderType: 'file',
     fileURLs: urls,
     fileTypes: receipts.map((r) => r.mime),
