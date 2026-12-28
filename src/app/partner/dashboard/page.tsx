@@ -10,6 +10,7 @@ import { PartnerChatDashboard } from '@/components/partner/PartnerChatDashboard'
 import { PartnerAiCard } from '@/components/partner/PartnerAiCard';
 import { PartnerCodCard } from '@/components/partner/PartnerCodCard';
 import { PartnerScheduleCard } from '@/components/partner/PartnerScheduleCard';
+import { PartnerShopsCard } from '@/components/partner/PartnerShopsCard';
 import type { ScheduleSlotTemplate } from '@/lib/scheduling';
 import { statusInfo } from '@/lib/orderStatus';
 import { isCodNoShowAllowed } from '@/lib/cod';
@@ -689,6 +690,7 @@ function ShopTab({ partner, setPartner }: { partner: Partner; setPartner: (p: Pa
 
   return (
     <div className="space-y-6">
+    <PartnerShopsCard partner={partner} />
     <DeliveryCard partner={partner} setPartner={setPartner} />
     <PartnerCodCard
       partner={partner}
