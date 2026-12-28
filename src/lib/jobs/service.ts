@@ -4,6 +4,7 @@ import connectDB from '@/lib/mongodb';
 import Order from '@/models/Order';
 import PrintJob, { ACTIVE_JOB_STATUSES, type IPrintJob, type JobEvent, type JobFile, type JobStatus } from '@/models/PrintJob';
 import PartnerDevice from '@/models/PartnerDevice';
+import Shop from '@/models/Shop';
 import { STATUS_RANK } from '@/lib/partnerOrderTransitions';
 import { getActivePartner } from '@/lib/jobs/assign';
 import { scheduleDeadline } from '@/lib/jobs/scheduler';
@@ -166,6 +167,8 @@ export async function createJobForOrder(orderId: string, opts: { paymentRef?: st
     orderId,
     paymentRef: opts.paymentRef ?? order.paymentRef,
     deliveryType: (order.deliveryOption?.type === 'delivery' ? 'delivery' : 'pickup') as 'pickup' | 'delivery',
+    // Only devices of this shop print it (claimJob); older orders have none
+    shopId: order.shopId || order.deliveryOption?.shopId || undefined,
     files,
     service: order.printingOptions?.serviceOptions,
     deliveryNumber,
@@ -317,14 +320,46 @@ async function loadOwned(jobId: string, partnerId: string) {
   return job;
 }
 
-export async function listPartnerJobs(partnerId: string, scope: 'active' | 'history', limit = 50) {
+export type JobWithShop = IPrintJob & { shopName?: string | null };
+
+/** Adds each job's shop name (null for jobs without a shop or of a deleted shop). */
+export async function withShopNames<T extends Pick<IPrintJob, 'shopId'>>(jobs: T[]): Promise<Array<T & { shopName: string | null }>> {
+  const ids = [...new Set(jobs.map((j) => j.shopId).filter((id): id is string => Boolean(id && /^[0-9a-fA-F]{24}$/.test(id))))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    await connectDB();
+    for (const s of await Shop.find({ _id: { $in: ids } }).select('name').lean<Array<{ _id: unknown; name: string }>>()) names.set(String(s._id), s.name);
+  }
+  return jobs.map((j) => ({ ...j, shopName: (j.shopId && names.get(j.shopId)) || null }));
+}
+
+/** All of the partner's jobs (every shop), with shopId and shopName. */
+export async function listPartnerJobs(partnerId: string, scope: 'active' | 'history', limit = 50): Promise<JobWithShop[]> {
   await connectDB();
   const statuses = scope === 'active' ? ACTIVE_JOB_STATUSES : (['printed', 'cancelled'] as JobStatus[]);
-  return PrintJob.find({ partnerId, status: { $in: statuses } })
+  const jobs = await PrintJob.find({ partnerId, status: { $in: statuses } })
     .sort({ createdAt: scope === 'active' ? 1 : -1 })
     .limit(Math.min(limit, 200))
     .select('-history -customerChoice -rejections')
     .lean<IPrintJob[]>();
+  return withShopNames(jobs);
+}
+
+const NO_SHOP = { shopId: { $in: [null, ''] } };
+
+/**
+ * Which jobs a device may claim, by shop (null: no restriction). A job prints only at
+ * the shop it was ordered from:
+ * - a device with a shop: that shop's jobs, and jobs without a shop (older orders)
+ * - a device without a shop: jobs without a shop; and, while its partner has only one
+ *   active shop, every job of the partner (apps from before shops keep working)
+ */
+export async function deviceShopFilter(partnerId: string, deviceId: string): Promise<Record<string, unknown> | null> {
+  await connectDB();
+  const device = await PartnerDevice.findOne({ deviceId, partnerId }).select('shopId').lean<{ shopId?: string } | null>();
+  if (device?.shopId) return { $or: [{ shopId: device.shopId }, NO_SHOP] };
+  const shops = await Shop.countDocuments({ partnerId, isActive: true });
+  return shops <= 1 ? null : NO_SHOP;
 }
 
 /** Manual-mode shops accept an order before it enters their print queue. */
@@ -367,8 +402,10 @@ export async function rejectJob(jobId: string, actor: PartnerActor, reason?: str
 export async function claimJob(actor: Required<PartnerActor>, jobId?: string): Promise<IPrintJob | null> {
   await connectDB();
   const now = new Date();
+  const shopFilter = await deviceShopFilter(actor.partnerId, actor.deviceId);
   const claimable: Record<string, unknown> = {
     partnerId: actor.partnerId,
+    ...(shopFilter ? { $and: [shopFilter] } : {}),
     // Partner apps print only PDFs; a job waits until every file has one
     ...PRINT_READY_FILTER,
     $or: [
@@ -399,6 +436,9 @@ export async function claimJob(actor: Required<PartnerActor>, jobId?: string): P
     { returnDocument: 'after', sort: { createdAt: 1 }, updatePipeline: true }
   ).lean<IPrintJob | null>();
   if (!job) {
+    if (jobId && shopFilter && (await PrintJob.exists({ jobId, partnerId: actor.partnerId })) && !(await PrintJob.exists({ jobId, partnerId: actor.partnerId, ...shopFilter }))) {
+      throw new JobError('This job was ordered at another of your shops; print it on a device of that shop', 409);
+    }
     if (jobId && (await PrintJob.exists({ jobId, partnerId: actor.partnerId }))) {
       throw new JobError('This job is being printed by another device or is not ready', 409);
     }

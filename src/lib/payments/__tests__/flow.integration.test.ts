@@ -63,6 +63,7 @@ import Pricing from '@/models/Pricing';
 import CreatorEarning from '@/models/CreatorEarning';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
+import Shop, { createShopWithCode } from '@/models/Shop';
 
 const KEY_SECRET = 'rzp_secret_test';
 const WEBHOOK_SECRET = 'whsec_test';
@@ -286,6 +287,49 @@ describe('checkout', () => {
       expect(r.amounts.subtotal).toBe(2000);
       const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
       expect(order.printingOptions.pageSize).toBe('Legal');
+    });
+  });
+  describe('shops (which of the partner\'s shops prints it)', () => {
+    const colourFile = () => [{ receipt: receipt(10), pageSize: 'A4', color: 'color', sided: 'single', copies: 1 }];
+    const withShop = (shop: string | undefined, over: Record<string, unknown> = {}) =>
+      createPrintCheckout(user, checkoutInput({ delivery: { type: 'pickup', partnerId: shopId, ...(shop ? { shopId: shop } : {}) }, ...over }), 'http://x');
+    it('stores the chosen shop on the order', async () => {
+      const a = await createShopWithCode({ partnerId: shopId, name: 'A' });
+      await createShopWithCode({ partnerId: shopId, name: 'B' });
+      const r = await withShop(String(a._id));
+      const order = await Order.findOne({ orderId: r.orderId }).lean<any>();
+      expect(order.shopId).toBe(String(a._id));
+      expect(order.deliveryOption.shopId).toBe(String(a._id));
+    });
+    it('uses the only active shop when none is given (shop 1 is created for partners without shops)', async () => {
+      const r = await withShop(undefined);
+      const shops = await Shop.find({ partnerId: shopId }).lean();
+      expect(shops).toHaveLength(1);
+      expect((await Order.findOne({ orderId: r.orderId }).lean<any>()).shopId).toBe(String(shops[0]._id));
+    });
+    it('leaves the shop unset when the partner has several shops and none is given', async () => {
+      await createShopWithCode({ partnerId: shopId, name: 'A' });
+      await createShopWithCode({ partnerId: shopId, name: 'B' });
+      const r = await withShop(undefined);
+      expect((await Order.findOne({ orderId: r.orderId }).lean<any>()).shopId).toBeUndefined();
+    });
+    it('rejects a shop of another partner and a deactivated shop', async () => {
+      const other = await Partner.create({ userId: 'other', businessName: 'Other', isActive: true, location: { type: 'Point', coordinates: [77, 28] } });
+      const foreign = await createShopWithCode({ partnerId: String(other._id), name: 'Theirs' });
+      await expect(withShop(String(foreign._id))).rejects.toThrow(/not available/);
+      const closed = await createShopWithCode({ partnerId: shopId, name: 'Closed', isActive: false });
+      await expect(withShop(String(closed._id))).rejects.toThrow(/not available/);
+      expect(await Order.countDocuments()).toBe(0);
+    });
+    it('rejects options the shop switched off, though the partner offers them', async () => {
+      const bw = await createShopWithCode({ partnerId: shopId, name: 'B&W only', services: { printing: { supportsColor: false } } });
+      const colour = await createShopWithCode({ partnerId: shopId, name: 'Colour' });
+      await expect(withShop(String(bw._id), { files: colourFile() })).rejects.toThrow(/black & white only/);
+      await expect(withShop(String(colour._id), { files: colourFile() })).resolves.toMatchObject({ amounts: { subtotal: 10000 } });
+    });
+    it('a shop cannot add a service its partner does not offer', async () => {
+      const shop = await createShopWithCode({ partnerId: shopId, name: 'Eager', services: { printing: { supportsDoubleSided: true } } });
+      await expect(withShop(String(shop._id), { files: [{ receipt: receipt(10), pageSize: 'A4', color: 'bw', sided: 'double', copies: 1 }] })).rejects.toThrow(/double-sided/);
     });
   });
   describe('home delivery', () => {

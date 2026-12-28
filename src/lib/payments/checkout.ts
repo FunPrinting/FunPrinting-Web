@@ -15,7 +15,10 @@ import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { normalisePhoneInput } from '@/lib/phoneValidation';
 import { verifyUploadReceipt, type UploadReceipt } from '@/lib/uploads/receipt';
 import { DEFAULT_PARTNER_PRICING, normaliseColorPages, parcelWeightKg, quotePrintOrder, QuoteError, type QuoteFile } from '@/lib/payments/quote';
-import { defaultBindingType, isOptionAllowed } from '@/lib/catalog';
+import { defaultBindingType, isOptionAllowed, shopCatalogPartner } from '@/lib/catalog';
+import { findActiveShop, getShopsForPartner } from '@/lib/shops/service';
+import type { IShop } from '@/models/Shop';
+import type { PartnerForFirstShop } from '@/lib/shops/firstShop';
 import { assertChargeable, paiseToRupees, rupeesToPaise, withProcessingFee } from '@/lib/payments/money';
 import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/lib/payments/links';
 import type { SessionUser } from '@/lib/authz';
@@ -60,6 +63,8 @@ export const printCheckoutSchema = z.object({
   delivery: z.object({
     type: z.enum(['pickup', 'delivery']),
     partnerId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Choose a print shop'),
+    /** The partner's shop (src/models/Shop.ts). Optional: a partner with one active shop gets it. */
+    shopId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Choose a print shop').optional(),
     partnerDeliveryPoint: z.string().max(200).optional(),
     /** Courier tier id, or 'shop' for the shop's own delivery. */
     speed: z.enum(['standard', 'express', 'sameday', 'shop']).optional(),
@@ -156,12 +161,24 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     (PartnerDeliveryFields & { pricing?: any; servicesOffered?: unknown; supportedPrinters?: Array<{ isColor?: boolean; paperSizes?: string[] }>; razorpayAccountId?: string; scheduleSlots?: ScheduleSlotTemplate[]; cod?: Partial<PartnerCodConfig> }) | null
   >();
   if (!partner) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
-  // 2a. Only options this shop offers; binding without a type gets the shop's first binding type
+  // 2a. Which of the partner's shops prints it: the one chosen, or the only active one
+  let shop: IShop | null = null;
+  if (input.delivery.shopId) {
+    shop = await findActiveShop(String(partner._id), input.delivery.shopId);
+    if (!shop) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
+  } else {
+    const shops = await getShopsForPartner(String(partner._id), { partner: partner as unknown as PartnerForFirstShop });
+    if (shops.length === 1) shop = shops[0];
+  }
+  // 2b. Only options this shop offers (its own switches within the partner's services);
+  // binding without a type gets the shop's first binding type
+  const offered = shopCatalogPartner(partner, shop);
   quoteFiles.forEach((f, i) => {
-    const allowed = isOptionAllowed(partner, { ...f, perSheet: input.files[i].perSheet });
+    const allowed = isOptionAllowed(offered, { ...f, perSheet: input.files[i].perSheet });
     if (!allowed.ok) throw new CheckoutError(`"${f.name}": ${allowed.reason}`);
-    if (f.service === 'binding' && !f.bindingType) f.bindingType = defaultBindingType(partner);
+    if (f.service === 'binding' && !f.bindingType) f.bindingType = defaultBindingType(offered);
   });
+  const shopId = shop ? String(shop._id) : undefined;
   const rawP = (partner.pricing ?? {}) as any;
   const partnerPricing = {
     perPageBW: typeof rawP.perPageBW === 'number'
@@ -325,6 +342,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     },
     deliveryOption: {
       ...input.delivery,
+      shopId,
       ...(recipientPhone ? { recipientPhone } : {}),
       ...(verifiedSlot ? { scheduledSlot: verifiedSlot } : {}),
       deliveryCharge,
@@ -333,6 +351,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       ...(method === 'shop' ? { handover: { code: newHandoverCode(), attempts: 0 } } : {}),
     },
     partnerId: String(partner._id),
+    ...(shopId ? { shopId } : {}),
     expectedDate: expectedDate && !Number.isNaN(expectedDate.getTime()) ? expectedDate : undefined,
     amount: paiseToRupees(isCod ? totals.total : totals.subtotal),
     pricing: {

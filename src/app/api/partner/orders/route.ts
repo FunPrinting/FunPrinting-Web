@@ -4,6 +4,7 @@ import { withRequestLogger } from '@/lib/logger';
 import Order from '@/models/Order';
 import { forPartner } from '@/lib/partnerOrderView';
 import PrintJob, { type IPrintJob } from '@/models/PrintJob';
+import Shop from '@/models/Shop';
 
 /** At most one deadline sweep per instance per minute from this busy endpoint. */
 let lastSweep = 0;
@@ -29,10 +30,15 @@ export async function GET(request: NextRequest) {
       .select('jobId orderId status acceptBy refundBy acceptanceMode printedBy printedAt claim.printer claim.leaseUntil lastError needsAttention failureCount reprintCount')
       .lean<Array<Pick<IPrintJob, 'jobId' | 'orderId' | 'status' | 'acceptBy' | 'refundBy' | 'acceptanceMode' | 'printedBy' | 'printedAt' | 'claim' | 'lastError' | 'needsAttention' | 'failureCount' | 'reprintCount'>>>();
     const jobByOrder = new Map(jobs.map((j) => [j.orderId, j]));
+    const shopIds = [...new Set(orders.map((o) => o.shopId || o.deliveryOption?.shopId).filter((id): id is string => typeof id === 'string' && /^[0-9a-fA-F]{24}$/.test(id)))];
+    const shopNames = new Map(
+      shopIds.length ? (await Shop.find({ _id: { $in: shopIds } }).select('name').lean<Array<{ _id: unknown; name: string }>>()).map((s) => [String(s._id), s.name]) : []
+    );
 
     const result = orders.map((o) => {
       const j = jobByOrder.get(o.orderId);
-      const view = forPartner(o);
+      const shopId: string | null = o.shopId || o.deliveryOption?.shopId || null;
+      const view = { ...forPartner(o), shopId, shopName: (shopId && shopNames.get(shopId)) || null };
       return j
         ? {
             ...view,

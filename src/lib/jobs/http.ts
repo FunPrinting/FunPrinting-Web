@@ -21,11 +21,14 @@ export async function partnerContext(request: Request): Promise<{ partnerId: str
 }
 
 /** What a device needs to show and print a job. */
-export function publicJob(job: IPrintJob) {
+export function publicJob(job: IPrintJob & { shopName?: string | null }) {
   return {
     jobId: job.jobId,
     orderId: job.orderId,
     status: job.status,
+    // The shop it was ordered at (only that shop's devices can claim it); null on older jobs
+    shopId: job.shopId ?? null,
+    shopName: job.shopName ?? null,
     deliveryType: job.deliveryType,
     deliveryNumber: job.deliveryNumber,
     files: job.files,
