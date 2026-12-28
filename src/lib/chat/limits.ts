@@ -76,12 +76,18 @@ async function upstashLimiter(limit: ChatLimit): Promise<Upstash> {
   return rl;
 }
 
+const REDIS_LIMIT_TIMEOUT_MS = 1500;
+
 /** True if allowed (and counted). Redis errors allow the request; the Mongo caps still apply. */
 export async function hitLimit(limit: ChatLimit, key: string): Promise<{ success: boolean; retryAfterSec: number }> {
   let result: { success: boolean; reset: number };
   if (redisConfigured()) {
     try {
-      result = await (await upstashLimiter(limit)).limit(key);
+      // A slow or unreachable Redis must not hold the chat up: after 1.5 s use the in-memory window
+      result = await Promise.race([
+        (async () => (await upstashLimiter(limit)).limit(key))(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('redis limit timeout')), REDIS_LIMIT_TIMEOUT_MS).unref?.()),
+      ]);
     } catch {
       result = memoryLimit(limit, key);
     }
