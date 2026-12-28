@@ -171,3 +171,22 @@ export const customerDeviceAuthRateLimit = new Ratelimit({
     prefix: 'ratelimit:customer-device-auth',
     analytics: false,
 });
+
+/**
+ * Rate limiters for address search and pin → address (GET /api/geo/geocode, /api/geo/reverse-geocode),
+ * keyed per signed-in app user or per IP (src/lib/geo/caller.ts). Searches run on submit only;
+ * reverse lookups follow pin drops, so they get a little more room.
+ */
+export const geocodeRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '60 s'),
+    prefix: 'ratelimit:geo-geocode',
+    analytics: false,
+});
+
+export const reverseGeocodeRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(30, '60 s'),
+    prefix: 'ratelimit:geo-reverse',
+    analytics: false,
+});

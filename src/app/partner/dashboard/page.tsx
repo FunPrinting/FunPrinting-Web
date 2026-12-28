@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { AlertTriangle, Banknote, Bike, Building2, Check, Clock, Download, Laptop, Loader2, LocateFixed, Plus, Printer, RefreshCw, RotateCcw, Smartphone, Trash2, Truck, UserX, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Banknote, Bike, Building2, Check, Clock, Download, Laptop, Loader2, Plus, Printer, RefreshCw, RotateCcw, Smartphone, Trash2, Truck, UserX, Wallet, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import PartnerDevices from '@/components/partner/PartnerDevices';
 import { PartnerChatDashboard } from '@/components/partner/PartnerChatDashboard';
 import { PartnerAiCard } from '@/components/partner/PartnerAiCard';
@@ -18,6 +19,7 @@ import { fulfilmentOf, nextPartnerStatuses, PARTNER_STATUS_LABEL } from '@/lib/p
 import { orderPartnerShare } from '@/lib/payments/money';
 import { PARTNER_APP_RELEASES } from '@/lib/partnerApps';
 import { cn } from '@/lib/utils';
+import { mergeFoundAddress, type AddressFields } from '@/lib/maps/helpers';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -30,6 +32,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
+
+const PinPicker = dynamic(() => import('@/components/maps/PinPicker'), { ssr: false, loading: () => <Skeleton className="h-[360px] w-full rounded-xl" /> });
 
 type Partner = any;
 type PartnerOrder = any;
@@ -58,24 +62,14 @@ async function saveProfile(patch: Record<string, unknown>) {
 function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
   const [form, setForm] = useState({ businessName: '', street: '', city: '', state: '', zipCode: '', razorpayAccountId: '' });
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [locating, setLocating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoAddress, setAutoAddress] = useState<Partial<AddressFields>>({});
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
-
-  const locate = () => {
-    if (!navigator.geolocation) return toast.error('Your browser can’t share its location. Try another browser.');
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        toast.error('Allow location access so customers nearby can find your shop.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  /** Pin dropped or address picked: fill the address fields the user has not typed themselves. */
+  const fillAddress = (found: Partial<AddressFields>) => {
+    const { fields, auto } = mergeFoundAddress(form, found, autoAddress);
+    setForm((f) => ({ ...f, ...fields }));
+    setAutoAddress(auto);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -121,15 +115,8 @@ function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
           </div>
           <div className="space-y-2">
             <Label>Location on the map</Label>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="button" variant="outline" onClick={locate} disabled={locating}>
-                {locating ? <Loader2 className="animate-spin" /> : <LocateFixed />}
-                {coords ? 'Update location' : 'Use my current location'}
-              </Button>
-              <span className="text-sm text-muted-foreground">
-                {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : 'Do this from inside your shop. You can fine-tune it later in the Partner app.'}
-              </span>
-            </div>
+            <p className="text-sm text-muted-foreground">Search your shop’s address, use your location from inside the shop, or drag the pin onto your door. The address fields above fill in from the pin.</p>
+            <PinPicker idPrefix="onboarding-pin" value={coords} onChange={setCoords} onAddress={fillAddress} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="acc">Razorpay linked account ID <span className="font-normal text-muted-foreground">(optional)</span></Label>

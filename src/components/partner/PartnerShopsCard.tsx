@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import toast from 'react-hot-toast';
-import { Loader2, LocateFixed, MapPin, Pencil, Plus, Power, QrCode, Store } from 'lucide-react';
+import { Loader2, MapPin, Pencil, Plus, Power, QrCode, Store } from 'lucide-react';
 import { resolveServicesOffered, type ServicesOffered } from '@/lib/catalog';
+import { mergeFoundAddress, type AddressFields } from '@/lib/maps/helpers';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,6 +15,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+
+const PinPicker = dynamic(() => import('@/components/maps/PinPicker'), { ssr: false, loading: () => <Skeleton className="h-[340px] w-full rounded-xl" /> });
 
 /** A shop as GET /api/partner/shops returns it. */
 interface PartnerShop {
@@ -113,7 +117,7 @@ export function PartnerShopsCard({ partner }: { partner: { servicesOffered?: unk
   const [editing, setEditing] = useState<PartnerShop | 'new' | null>(null);
   const [form, setForm] = useState<Form>(() => formFor(null, offered));
   const [saving, setSaving] = useState(false);
-  const [locating, setLocating] = useState(false);
+  const [autoAddress, setAutoAddress] = useState<Partial<AddressFields>>({});
   const [deactivate, setDeactivate] = useState<PartnerShop | null>(null);
 
   const load = useCallback(async () => {
@@ -130,24 +134,16 @@ export function PartnerShopsCard({ partner }: { partner: { servicesOffered?: unk
 
   const open = (shop: PartnerShop | 'new') => {
     setForm(formFor(shop === 'new' ? null : shop, offered));
+    setAutoAddress({});
     setEditing(shop);
   };
   const set = (k: 'name' | 'street' | 'city' | 'state' | 'zipCode' | 'phone' | 'openHours') => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [k]: e.target.value });
 
-  const locate = () => {
-    if (!navigator.geolocation) return toast.error('Your browser can’t share its location. Try another browser.');
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setForm((f) => ({ ...f, coords: { lat: pos.coords.latitude, lng: pos.coords.longitude } }));
-        setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        toast.error('Allow location access so customers nearby can find this shop.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  /** Pin dropped or address picked: fill the address fields the partner has not typed themselves. */
+  const fillAddress = (found: Partial<AddressFields>) => {
+    const { fields, auto } = mergeFoundAddress(form, found, autoAddress);
+    setForm((f) => ({ ...f, ...fields }));
+    setAutoAddress(auto);
   };
 
   const save = async (e: React.FormEvent) => {
@@ -298,15 +294,13 @@ export function PartnerShopsCard({ partner }: { partner: { servicesOffered?: unk
             </div>
             <div className="space-y-2">
               <Label>Location on the map</Label>
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" variant="outline" size="sm" onClick={locate} disabled={locating}>
-                  {locating ? <Loader2 className="animate-spin" /> : <LocateFixed />}
-                  {form.coords ? 'Update location' : 'Use my current location'}
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  {form.coords ? `${form.coords.lat.toFixed(5)}, ${form.coords.lng.toFixed(5)}` : 'Do this from inside the shop.'}
-                </span>
-              </div>
+              <PinPicker
+                idPrefix="shop-pin"
+                height={260}
+                value={form.coords}
+                onChange={(coords) => setForm((f) => ({ ...f, coords }))}
+                onAddress={fillAddress}
+              />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">

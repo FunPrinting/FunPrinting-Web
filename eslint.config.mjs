@@ -32,6 +32,8 @@ const eslintConfig = [
       "next-env.d.ts",
       // Vendored pdf.js worker build (minified third-party code)
       "public/pdf.worker.min.mjs",
+      // MapLibre worker copied by scripts/copy-maplibre-worker.mjs
+      "public/vendor/**",
     ],
   },
 ];
