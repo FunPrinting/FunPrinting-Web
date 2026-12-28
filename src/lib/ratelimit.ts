@@ -148,3 +148,14 @@ export async function checkRateLimit(
         return null;
     }
 }
+
+/**
+ * Rate limiter for photo sheet rendering (POST /api/photo-sheet), keyed per signed-in user
+ * Allows 20 renders per 10 minutes (each one decodes up to 6 large photos)
+ */
+export const photoSheetRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '10 m'),
+    prefix: 'ratelimit:photo-sheet',
+    analytics: false,
+});
