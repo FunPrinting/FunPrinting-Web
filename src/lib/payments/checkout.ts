@@ -410,6 +410,9 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     } catch {
       // Do not fail COD checkout if initial chat prompt fails; customer/partner can still open order chat
     }
+    // The shop's phones: a Cash on Pickup order is waiting for approval
+    const { pushCodRequest } = await import('@/lib/push/notify');
+    pushCodRequest(order.orderId);
     return codCheckoutResult(order);
   }
 

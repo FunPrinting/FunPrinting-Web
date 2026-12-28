@@ -8,6 +8,7 @@ import Order from '@/models/Order';
 import Partner from '@/models/Partner';
 import { hasCustomerBearer, requireUser, resolvePartnerRequest } from '@/lib/authz';
 import { notifyPartnerChat } from '@/lib/wssClient';
+import { pushChatMessage } from '@/lib/push/notify';
 
 export type ChatActor =
   | { role: 'partner'; partnerId: string; partnerName: string; userId: string }
@@ -219,5 +220,7 @@ export async function appendChatMessage(opts: {
     }).catch(() => undefined);
   }
 
+  // Phone notifications (customer app / partner app); throttled per conversation, never throws
+  pushChatMessage(conv, { id: String(messageDoc._id), senderType: opts.senderType, senderName: opts.senderName, body, metadata: opts.metadata });
   return { message: messageDoc.toObject(), conversation: conv };
 }

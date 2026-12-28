@@ -5,6 +5,7 @@ import { forPartner } from '@/lib/partnerOrderView';
 import { timingSafeEqual } from 'node:crypto';
 import { syncJobFromOrderStatus } from '@/lib/jobs/service';
 import { postChatOrderStatusSafe } from '@/lib/chatOrder/service';
+import { notifyCustomerOrderStatus } from '@/lib/push/notify';
 import { withRequestLogger } from '@/lib/logger';
 import Order from '@/models/Order';
 
@@ -146,6 +147,8 @@ export async function PATCH(
       await syncJobFromOrderStatus(orderId, status, label).catch((err) => log.error({ err, orderId }, 'job sync failed'));
       // Orders placed in a chat (/chat) get "Ready for pickup", "Collected"… in that thread
       await postChatOrderStatusSafe(orderId, status);
+      // Customer app notification (printing, ready for pickup, out for delivery, delivered, completed)
+      await notifyCustomerOrderStatus(orderId, status).catch((err) => log.warn({ err, orderId }, 'order status push failed'));
     });
     return NextResponse.json({ success: true, order: forPartner(updated) });
   } catch (error) {

@@ -122,7 +122,12 @@ export async function applyRefundProcessed(refund: { id: string; payment_id: str
 
   if (status === 'refunded' || status === 'partially_refunded') {
     if (updated.orderId) {
-      await Order.updateOne({ orderId: updated.orderId, paymentRef: updated.referenceId }, { $set: { paymentStatus: 'refunded', status: 'refunded' } });
+      const res = await Order.updateOne({ orderId: updated.orderId, paymentRef: updated.referenceId }, { $set: { paymentStatus: 'refunded', status: 'refunded' } });
+      if (res.modifiedCount) {
+        // Customer app notification (once per order, shared with "cancelled")
+        const { pushOrderStatus } = await import('@/lib/push/notify');
+        pushOrderStatus(updated.orderId, 'refunded');
+      }
     }
     if (updated.orderId) {
       // A refunded order must not be printed

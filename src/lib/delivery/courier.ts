@@ -100,6 +100,8 @@ export async function bookCourier(orderId: string, actor: string, opts: { partne
       orderStatus: 'dispatched',
     };
     const updated = await Order.findOneAndUpdate({ _id: order._id }, { $set: update, $unset: { 'shiprocket.bookingStartedAt': '' } }, { returnDocument: 'after' }).lean<any>();
+    const { pushOrderStatus } = await import('@/lib/push/notify');
+    pushOrderStatus(order.orderId, 'dispatched');
     log.info({ awb: awb.awbCode, courier: awb.courierName }, 'courier booked');
     return { awbCode: awb.awbCode, courierName: awb.courierName, trackingUrl: getTrackingUrl(awb.awbCode), order: updated };
   } catch (error) {

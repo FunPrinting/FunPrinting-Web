@@ -73,6 +73,9 @@ export async function syncOrderFromJob(orderId: string, jobStatus: JobStatus, ex
   if (res.modifiedCount && target.status !== 'paid') {
     const { postChatOrderStatusSafe } = await import('@/lib/chatOrder/service');
     await postChatOrderStatusSafe(orderId, target.status);
+    // Customer app notification (printing started; other statuses send nothing here)
+    const { pushOrderStatus } = await import('@/lib/push/notify');
+    pushOrderStatus(orderId, target.status);
   }
 }
 
@@ -138,6 +141,9 @@ export async function createJobForOrder(orderId: string, opts: { paymentRef?: st
     if (existing.partnerId && ['pending_acceptance', 'queued'].includes(existing.status)) {
       const { notifyPartnerJobs } = await import('@/lib/wssClient');
       await notifyPartnerJobs(existing.partnerId, 'new').catch(() => undefined);
+      // Sent once per order, so a repeat here is a no-op
+      const { pushNewOrder } = await import('@/lib/push/notify');
+      pushNewOrder(existing);
     }
     return existing;
   }
@@ -267,6 +273,9 @@ export async function createJobForOrder(orderId: string, opts: { paymentRef?: st
   if (job.acceptBy) await scheduleDeadline(job.jobId, 'accept', job.acceptBy, job.version);
   if (job.refundBy) await scheduleDeadline(job.jobId, 'refund', job.refundBy, job.version);
   await announce(job, partner!._id, 'new');
+  // Partner phones that aren't running as a station hear about it by push
+  const { pushNewOrder } = await import('@/lib/push/notify');
+  pushNewOrder(job);
   logger.info({ jobId: job.jobId, orderId, partnerId: job.partnerId, status: job.status }, 'print job created');
   return job;
 }
@@ -506,7 +515,14 @@ export async function reportJob(jobId: string, actor: Required<PartnerActor>, re
     if (reprint) await syncOrderFromJob(updated.orderId, 'printed');
     else await onPrinted(updated);
   }
-  if (report === 'failed' && updated.needsAttention) logger.error({ jobId, error }, 'print job keeps failing');
+  if (report === 'failed' && updated.needsAttention) {
+    logger.error({ jobId, error }, 'print job keeps failing');
+    // Tell the shop's phones once, when it reaches the limit (again after a retry)
+    if (updated.failureCount === MAX_PRINT_FAILURES) {
+      const { pushJobAttention } = await import('@/lib/push/notify');
+      pushJobAttention(updated);
+    }
+  }
   return updated;
 }
 

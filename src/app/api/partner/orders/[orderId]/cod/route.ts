@@ -11,6 +11,7 @@ import Conversation from '@/models/Conversation';
 import Order from '@/models/Order';
 import PrintJob from '@/models/PrintJob';
 import User from '@/models/User';
+import { pushCodDecision, pushOrderStatus } from '@/lib/push/notify';
 
 const codActionSchema = z.object({
   action: z.enum(['approve', 'decline', 'no_show', 'mark_collected']),
@@ -116,6 +117,7 @@ export async function POST(
       } catch {
         // non-blocking
       }
+      pushCodDecision(orderId, 'approved');
       return NextResponse.json({ success: true, order: forPartner(updated), job: { jobId: job.jobId, status: job.status } });
     }
 
@@ -154,6 +156,7 @@ export async function POST(
       } catch {
         // non-blocking
       }
+      pushCodDecision(orderId, 'declined', reason);
       return NextResponse.json({ success: true, order: forPartner(updated) });
     }
 
@@ -222,6 +225,7 @@ export async function POST(
       } catch {
         // non-blocking
       }
+      pushOrderStatus(orderId, 'cancelled', { reason: 'You did not collect it, so Cash on Pickup is now turned off for your account.' });
 
       return NextResponse.json({ success: true, order: forPartner(updated) });
     }
@@ -264,6 +268,7 @@ export async function POST(
     } catch {
       // non-blocking
     }
+    pushOrderStatus(orderId, 'completed');
 
     return NextResponse.json({ success: true, order: forPartner(updated) });
   } catch (error) {

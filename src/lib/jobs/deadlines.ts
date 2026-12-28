@@ -124,12 +124,18 @@ export async function cancelJob(
     if (job.partnerId) await announce(job, job.partnerId, 'cancelled');
   }
 
-  await Order.updateOne(
+  const orderRes = await Order.updateOne(
     { orderId, status: { $nin: ['cancelled', 'refunded', 'delivered', 'completed'] } },
     { $set: { status: 'cancelled' }, $unset: { shopDelayNotifiedAt: '' } }
   );
 
   const paymentRef = job?.paymentRef ?? order.paymentRef;
+  if (orderRes.modifiedCount) {
+    // Customer app notification; says a refund is coming when one is requested below
+    const refunding = opts.refund && order.paymentMethod !== 'cod' && Boolean(paymentRef) && order.paymentStatus === 'completed';
+    const { pushOrderStatus } = await import('@/lib/push/notify');
+    pushOrderStatus(orderId, 'cancelled', { reason: opts.reason, refund: refunding });
+  }
   if (!opts.refund) {
     if (paymentRef) {
       // Money kept by the platform: a held partner share needs an admin decision

@@ -146,6 +146,9 @@ async function markOrderPaid(p: IPayment) {
     } catch (error) {
       logger.warn({ err: error, orderId: p.orderId }, 'chat paid notice failed');
     }
+    // Customer app notification (sent once per order)
+    const { pushOrderStatus } = await import('@/lib/push/notify');
+    pushOrderStatus(p.orderId, 'paid');
   }
 }
 

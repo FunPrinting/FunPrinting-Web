@@ -4,6 +4,7 @@ import connectDB from '@/lib/mongodb';
 import Order from '@/models/Order';
 import { STATUS_RANK } from '@/lib/partnerOrderTransitions';
 import { withRequestLogger } from '@/lib/logger';
+import { pushOrderStatus } from '@/lib/push/notify';
 
 export const runtime = 'nodejs';
 
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
       set.orderStatus = 'delivered';
     }
     await Order.updateOne({ _id: order._id }, { $set: set });
+    if (set.status === 'delivered') pushOrderStatus(order.orderId, 'delivered');
     log.info({ orderId: order.orderId, status, delivered }, 'courier status updated');
     return NextResponse.json({ ok: true });
   } catch (error) {
