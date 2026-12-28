@@ -191,6 +191,17 @@ export const DEFAULT_PARTNER_PRICING: PartnerPricing = {
   photo: { ...DEFAULT_PHOTO_PRICING },
 };
 
+/**
+ * The pricing checkout quotes a shop with: its stored pricing, or for a shop without
+ * any, rates derived from the legacy flat fields. The order page, chat quotes and
+ * checkout all use this so they show and charge the same.
+ */
+export function checkoutPartnerPricing(raw: unknown): PartnerPricing {
+  if (raw !== undefined && raw !== null) return raw as PartnerPricing;
+  // No pricing at all: the legacy flat fields fall back to the defaults
+  return { perPageBW: DEFAULT_PARTNER_PRICING.perPageBW, perPageColor: DEFAULT_PARTNER_PRICING.perPageColor, binding: DEFAULT_PARTNER_PRICING.binding };
+}
+
 /** Normalize either categorized or legacy partner pricing into standard rates. */
 export function normalizePartnerPricing(raw: any): PartnerPricing {
   if (!raw) return DEFAULT_PARTNER_PRICING;
