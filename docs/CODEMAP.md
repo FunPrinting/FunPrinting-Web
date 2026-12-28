@@ -54,7 +54,9 @@ Rules for new code:
 | `/api/orders` | GET | user | Signed-in user's orders (`?email=` admin only) | |
 | `/api/orders/[id]` | GET, DELETE | user + owner | | |
 | `/api/orders/[id]/track` | GET | public | Shiprocket tracking by order id | Phase 3: owner check |
-| `/api/pricing`, `/api/partners/nearby` | GET | public | Read-only data for the order page (nearby shops: public fields only) | |
+| `/api/pricing`, `/api/partners/nearby` | GET | public | Read-only data for the order page (nearby shops: public fields only). `nearby` returns `partners` (as before, each with `shops`), a flat `shops` list (one per shop: `partnerId`, `shopId`, `code`, `location`, `distance`, effective `services`, `pricingSummary`) and `deliveryPoints`; filters apply to each shop's effective services | |
+| `/api/shops/[code]` | GET | public, CDN 60 s | A shop from its QR link: `{ shop: { id, code, name, address, location, openHours, partnerId, businessName }, products }` (`catalogForShop`); 404 for unknown/deactivated shops | |
+| `/.well-known/assetlinks.json`, `/.well-known/apple-app-site-association` | GET | public | App Links / Universal Links for `/s/*` and `/orders/*` (`src/lib/shops/appLinks.ts`; env `ANDROID_*`, `APPLE_TEAM_ID`, `IOS_BUNDLE_ID`); middleware never redirects them | |
 | `/api/delivery/options` | GET | public, rate-limited | Pickup / shop delivery / courier options for one shop and address (docs/DELIVERY.md) | |
 | `/api/partner/orders/[orderId]/ship` | POST | partner | Shop books the courier pickup after printing | |
 | `/api/webhooks/courier-updates` | POST | `x-api-key` = `SHIPROCKET_WEBHOOK_TOKEN` | Shiprocket tracking; marks courier orders delivered | |
@@ -62,19 +64,25 @@ Rules for new code:
 ### Print jobs (docs/PRINT_JOBS.md)
 | Route | Methods | Guard | Notes |
 |---|---|---|---|
-| `/api/partner/v1/jobs` | GET | partner + `x-device-id` | The shop's jobs (devices pull) |
-| `/api/partner/v1/jobs/claim` | POST | partner device | Take the oldest queued job |
+| `/api/partner/v1/jobs` | GET | partner + `x-device-id` | The partner's jobs (devices pull), every shop; each job has `shopId` and `shopName` (null on older jobs) |
+| `/api/partner/v1/jobs/claim` | POST | partner device | Take the oldest queued job this device may print (shop routing below) |
 | `/api/partner/v1/jobs/[jobId]` | POST | partner (device for claim/report) | accept, reject, claim, report printing/printed/failed/release |
 | `/api/jobs/deadline` | POST | QStash signature | Accept deadline (notify customer) / 24 h refund |
 | `/api/orders/[id]/choose` | GET, POST | email token or order owner | Shop late: refund now or keep waiting |
 | `/api/admin/orders/[id]/job` | GET, POST | admin | Job + history; resend, cancel (refund) |
+
+**Shop routing.** A partner has one or more shops (`Shop`). Checkout stores `Order.shopId` (and `deliveryOption.shopId`): the `delivery.shopId` the customer chose (must be an active shop of `delivery.partnerId`), or the partner's only active shop; options are checked against that shop's effective services. `createJobForOrder` copies it to `PrintJob.shopId`. `claimJob` (`deviceShopFilter`): a device with a `shopId` claims jobs of its shop and jobs without a shop; a device without a shop claims jobs without a shop, and every job while its partner has only one active shop (apps from before shops). Delivery-point orders of multi-shop partners have no shop, so any device prints them.
 
 ### Partners
 | Route | Methods | Guard | Notes | Changes in |
 |---|---|---|---|---|
 | `/api/partner/device-auth/code` | POST | session (approved partner) | One-time sign-in code for an app (PKCE), see docs/PARTNER_AUTH.md | |
 | `/api/partner/device-auth/token` | POST | code + verifier, or refresh token | 15-min access token + rotating 30-day refresh token | |
-| `/api/partner/devices` | GET, DELETE | partner | Signed-in apps; sign one out | |
+| `/api/partner/devices` | GET, DELETE | partner | Signed-in apps (with `shopId`); sign one out | |
+| `/api/partner/devices/self` | GET, PATCH | partner app token (device) | The calling device; PATCH `{ shopId: string \| null }` picks the shop it prints for (active shop of the same partner) | |
+| `/api/partner/shops` | GET, POST | partner (inactive allowed) | The partner's shops `{ _id, name, code, address, location, phone, openHours, isActive, services, effectiveServices, qrUrl }`; GET creates shop 1 for partners without shops. POST validates with zod; services may only switch on what the partner offers (400) | |
+| `/api/partner/shops/[id]` | PATCH, DELETE | partner, owner (404 otherwise) | Edit; DELETE deactivates (`isActive: false`), 409 for the last active shop | |
+| `/api/partner/shops/[id]/poster` | GET | partner, owner | `?size=a4\|a5` → PDF QR poster (`src/lib/shops/poster.ts`, pdf-lib + qrcode) of `NEXT_PUBLIC_SHOP_LINK_BASE/s/<code>` | |
 | `/api/partner/desktop-token` | GET | session | Legacy 30-day token for apps installed before device sign-in | Remove after Phases 5–6 |
 | `/api/partner/orders` | GET | partner | Orders assigned to the partner | Phase 3: Partner API v1 (jobs, claim) |
 | `/api/partner/orders/[orderId]` | GET, PATCH | partner | GET: one order (desktop summary sheet). PATCH: forward-only status moves (`src/lib/partnerOrderTransitions.ts`), conditional update | Phase 3: order state machine |
@@ -118,18 +126,19 @@ The central Printer-API path (`printer-status`, `printer-queue/*`, `/api/printer
 | Email | `mailer` (one transport), `notificationService`, `invoiceEmail`, `invoiceGenerator`, `dispatch-email`, `adminNotifications` | |
 | Documents | `documents/convert` (one converter interface), `documents/fileUrls` (the only way to download stored files), `documents/templates`, `docxProcessor`; providers `cloudmersive`, `freeConverters`, `libreoffice`, `renderPdfService`; `fileTypeDetection` | |
 | Storage | `storage` (provider switch), `storage/r2` (Cloudflare R2 + presigned PUT), `storage/cloudinary`, `storage/oracle`, `cloudinary` | Phase 7: merge the two Cloudinary modules |
+| Catalogue and shops | `catalog` (products, `catalogForPartner`, `isOptionAllowed`; per shop: `effectiveShopServices`, `catalogForShop`, `shopCatalogPartner`, `shopServicesViolations`), `shops/service` (`getShopsForPartner` with lazy shop 1, `partnerShopView`), `shops/firstShop` (shop 1 from the profile), `shops/migration` (core of `scripts/migrate-partner-shops.ts`), `shops/code` (6-char codes), `shops/links` (`NEXT_PUBLIC_SHOP_LINK_BASE`, `shopUrl`), `shops/public`, `shops/poster`, `shops/appLinks`, `shops/validation`, `order/productPreset` | Prices are the partner's; services are switched off per shop and can never exceed the partner's |
 | Misc | `seo`, `phoneValidation`, `dates` (`formatDate`, default expected date) | |
 
 ## Models (`src/models`)
 
-`PartnerDevice` (signed-in partner apps), `DeviceAuthCode` (one-time sign-in codes), `PrintJob` (one per paid order; collection `print_jobs`), `Payment` (one per payment attempt; amounts in paise, fulfilment steps, events), `WebhookEvent` (processed Razorpay events, 30-day TTL), `ErrorGroup` (error tracking issues, 90-day TTL), `Order` (the only order model; indexes on Razorpay ids, customer email, partner + status, payment status), `PrintJob`, `Partner`, `User`, `Pricing`, `AdminInfo`, `DynamicTemplate`, `CreatorEarning`, `VerificationToken`.
+`Shop` (a partner's physical place with printers: `partnerId`, unique 6-char `code` from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, 2dsphere `location`, `address`, `phone`, `openHours`, partial `services` (unset = same as the partner), `isActive`; collection `shops`; partners without one get shop 1 from their profile via `scripts/migrate-partner-shops.ts` or lazily), `PartnerDevice` (signed-in partner apps; `shopId` = the shop it prints for), `DeviceAuthCode` (one-time sign-in codes), `PrintJob` (one per paid order; collection `print_jobs`; `shopId`), `Payment` (one per payment attempt; amounts in paise, fulfilment steps, events), `WebhookEvent` (processed Razorpay events, 30-day TTL), `ErrorGroup` (error tracking issues, 90-day TTL), `Order` (the only order model; `shopId`; indexes on Razorpay ids, customer email, partner + status, payment status), `PrintJob`, `Partner`, `User`, `Pricing`, `AdminInfo`, `DynamicTemplate`, `CreatorEarning`, `VerificationToken`.
 
 Order state today is spread over `status`, `orderStatus` and `paymentStatus`. Phase 3 replaces this with one status field plus a separate payment status, and adds an `OrderEvent` log.
 
 ## Pages (`src/app`)
 
-Customer: `/`, `/order`, `/payment/status/[ref]`, `/orders/[id]/choose`, `/cart`, `/my-orders`, `/orders/[id]`, `/templates/**`, `/my-templates`, `/profile`, `/payout-settings`, `/complete-profile`, `/auth/*`.
-Partner: `/partner`, `/partner/dashboard`, `/partner/desktop-auth` (callback allowlist: `localhost:4321`, `funprintingpartner://`).
+Customer: `/`, `/order` (`?shop=<code>` preselects that shop, `&product=<id>` presets new files' options), `/s/[code]` (shop page a QR poster opens: services with "from" prices, links into `/order`), `/payment/status/[ref]`, `/orders/[id]/choose`, `/cart`, `/my-orders`, `/orders/[id]`, `/templates/**`, `/my-templates`, `/profile`, `/payout-settings`, `/complete-profile`, `/auth/*`.
+Partner: `/partner`, `/partner/dashboard` (Shop tab: `PartnerShopsCard` lists, adds, edits and deactivates shops, opens QR posters), `/partner/desktop-auth` (callback allowlist: `localhost:4321`, `funprintingpartner://`).
 Admin: `/admin` (orders and shops), `/admin/orders/[id]`, `/admin/templates`, `/admin/creator-earnings`, `/admin/pricing`, `/admin/info`, `/admin/errors`. `src/app/admin/layout.tsx` wraps them all in `AdminGate` (session + `/api/auth/check-admin`, admin header); the API routes enforce it again server-side. Shared admin pieces: `components/admin/{PageHeader,AdminPartnersView,AdminJobPanel,AdminOrderActions}`; `components/ConfirmDialog` replaces `confirm`/`prompt`.
 Static: policies, contact, `sitemap.xml`.
 
