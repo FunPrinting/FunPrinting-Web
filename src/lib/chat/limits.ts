@@ -60,7 +60,7 @@ export function resetMemoryLimits(): void {
   memory.clear();
 }
 
-function useRedis(): boolean {
+function redisConfigured(): boolean {
   return Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) && process.env.CHAT_LIMITS_IN_MEMORY !== '1';
 }
 
@@ -79,7 +79,7 @@ async function upstashLimiter(limit: ChatLimit): Promise<Upstash> {
 /** True if allowed (and counted). Redis errors allow the request; the Mongo caps still apply. */
 export async function hitLimit(limit: ChatLimit, key: string): Promise<{ success: boolean; retryAfterSec: number }> {
   let result: { success: boolean; reset: number };
-  if (useRedis()) {
+  if (redisConfigured()) {
     try {
       result = await (await upstashLimiter(limit)).limit(key);
     } catch {

@@ -86,6 +86,8 @@ export interface IOrder {
   paymentRef?: string;
   // Idempotency key of the checkout request that created this order
   checkoutKey?: string;
+  /** The chat (Conversation.conversationId) the order was placed from; its updates are posted there. */
+  chatConversationId?: string;
   // Short lock while /api/orders/[id]/pay creates a link
   payLockUntil?: Date;
   // When the customer was told the shop hasn't accepted yet (refund now / keep waiting)
@@ -301,6 +303,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
   },
   paymentRef: String,
   checkoutKey: String,
+  chatConversationId: { type: String, index: { sparse: true } },
   payLockUntil: Date,
   shopDelayNotifiedAt: Date,
   pricing: {

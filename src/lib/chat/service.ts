@@ -59,6 +59,11 @@ export async function ensureOrderConversation(opts: {
 
   const order = await Order.findOne({ orderId: opts.orderId }).lean<Record<string, any> | null>();
   if (!order) throw new Error('Order not found');
+  // Orders placed in a chat (/chat) keep everything in that thread
+  if (order.chatConversationId) {
+    const chat = await Conversation.findOne({ conversationId: order.chatConversationId }).lean<IConversation | null>();
+    if (chat) return chat;
+  }
 
   const partnerId = String(order.deliveryOption?.partnerId || order.partnerId || '');
   if (!partnerId) throw new Error('This order has no assigned print shop');

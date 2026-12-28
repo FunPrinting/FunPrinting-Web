@@ -14,7 +14,7 @@ import { evaluateCodEligibility, type PartnerCodConfig } from '@/lib/cod';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { normalisePhoneInput } from '@/lib/phoneValidation';
 import { verifyUploadReceipt, type UploadReceipt } from '@/lib/uploads/receipt';
-import { DEFAULT_PARTNER_PRICING, normaliseColorPages, parcelWeightKg, quotePrintOrder, QuoteError, type QuoteFile } from '@/lib/payments/quote';
+import { checkoutPartnerPricing, normaliseColorPages, parcelWeightKg, quotePrintOrder, QuoteError, type QuoteFile } from '@/lib/payments/quote';
 import { defaultBindingType, isOptionAllowed, shopCatalogPartner } from '@/lib/catalog';
 import { findActiveShop, getShopsForPartner } from '@/lib/shops/service';
 import type { IShop } from '@/models/Shop';
@@ -112,11 +112,31 @@ function codCheckoutResult(order: { orderId: string; pricing?: { subtotal?: numb
 }
 
 /**
+ * The partner's shop that prints a checkout: the chosen one (must be active), or the
+ * partner's only active shop, or none (null) when the partner has several and none was
+ * chosen. Chat quotes use the same rule (src/lib/chatOrder/service.ts).
+ */
+export async function resolveCheckoutShop(partner: PartnerForFirstShop, shopId?: string): Promise<IShop | null> {
+  if (shopId) {
+    const shop = await findActiveShop(String(partner._id), shopId);
+    if (!shop) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
+    return shop;
+  }
+  const shops = await getShopsForPartner(String(partner._id), { partner });
+  return shops.length === 1 ? shops[0] : null;
+}
+
+/**
  * Creates the order (`pending_payment` for Razorpay online, `pending_cod_approval` for
  * Cash on Pickup), and for online payments creates the Payment record and Razorpay Payment
  * Link. The price is computed here from server data only.
  */
-export async function createPrintCheckout(user: SessionUser, input: PrintCheckoutInput, requestOrigin: string): Promise<CheckoutResult> {
+export interface PrintCheckoutOptions {
+  /** Placed from this chat (/chat): the order's chat messages go to that conversation. */
+  chatConversationId?: string;
+}
+
+export async function createPrintCheckout(user: SessionUser, input: PrintCheckoutInput, requestOrigin: string, opts: PrintCheckoutOptions = {}): Promise<CheckoutResult> {
   await connectDB();
 
   // Double click / retried request: return the same attempt
@@ -162,14 +182,8 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
   >();
   if (!partner) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
   // 2a. Which of the partner's shops prints it: the one chosen, or the only active one
-  let shop: IShop | null = null;
-  if (input.delivery.shopId) {
-    shop = await findActiveShop(String(partner._id), input.delivery.shopId);
-    if (!shop) throw new CheckoutError('The selected print shop is not available. Please choose another shop.');
-  } else {
-    const shops = await getShopsForPartner(String(partner._id), { partner: partner as unknown as PartnerForFirstShop });
-    if (shops.length === 1) shop = shops[0];
-  }
+  const shop = await resolveCheckoutShop(partner as unknown as PartnerForFirstShop, input.delivery.shopId);
+
   // 2b. Only options this shop offers (its own switches within the partner's services);
   // binding without a type gets the shop's first binding type
   const offered = shopCatalogPartner(partner, shop);
@@ -179,19 +193,6 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     if (f.service === 'binding' && !f.bindingType) f.bindingType = defaultBindingType(offered);
   });
   const shopId = shop ? String(shop._id) : undefined;
-  const rawP = (partner.pricing ?? {}) as any;
-  const partnerPricing = {
-    perPageBW: typeof rawP.perPageBW === 'number'
-      ? rawP.perPageBW
-      : (rawP.printing?.a4?.blackAndWhite?.singleSided ?? DEFAULT_PARTNER_PRICING.perPageBW),
-    perPageColor: typeof rawP.perPageColor === 'number'
-      ? rawP.perPageColor
-      : (rawP.printing?.a4?.color?.singleSided ?? DEFAULT_PARTNER_PRICING.perPageColor),
-    binding: typeof rawP.binding === 'number'
-      ? rawP.binding
-      : (rawP.binding?.spiral ?? rawP.binding?.staple ?? rawP.binding?.perfect ?? DEFAULT_PARTNER_PRICING.binding),
-  };
-
   // 3. Delivery: only an option this shop really offers for this address, priced here
   let deliveryChargePaise = 0;
   let deliveryCharge: number | undefined;
@@ -262,7 +263,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
   // 4. Price & Payment Method (online = Razorpay only; cod = cash on pickup with risk checks)
   let quote;
   try {
-    quote = quotePrintOrder({ files: quoteFiles, partnerPricing: partner.pricing ?? partnerPricing, deliveryChargePaise });
+    quote = quotePrintOrder({ files: quoteFiles, partnerPricing: checkoutPartnerPricing(partner.pricing), deliveryChargePaise });
   } catch (error) {
     if (error instanceof QuoteError) throw new CheckoutError(error.message);
     throw error;
@@ -315,6 +316,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       : undefined;
   const orderDoc = new Order({
     checkoutKey: input.idempotencyKey,
+    ...(opts.chatConversationId ? { chatConversationId: opts.chatConversationId } : {}),
     // The owner is the signed-in account (COD eligibility and no-show penalties use it);
     // a different email typed into the form is kept only as contact info.
     customerInfo: { ...input.customerInfo, email: user.email.toLowerCase() },
