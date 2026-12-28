@@ -1,5 +1,5 @@
 import 'server-only';
-import ChatMessage, { type IChatMessage } from '@/models/ChatMessage';
+import { type IChatMessage } from '@/models/ChatMessage';
 import Conversation, { type IConversation } from '@/models/Conversation';
 import Order from '@/models/Order';
 import Partner from '@/models/Partner';
@@ -14,6 +14,7 @@ import {
   type AiGroundContext,
 } from '@/lib/chat/aiLogic';
 import { notifyPartnerChat } from '@/lib/wssClient';
+import { CHAT_LIMITS, claimAiCall, claimBotReplySlot, hitLimit } from '@/lib/chat/limits';
 
 function formatAddress(addr?: { street?: string; city?: string; state?: string; zipCode?: string }): string | undefined {
   if (!addr) return undefined;
@@ -21,7 +22,15 @@ function formatAddress(addr?: { street?: string; city?: string; state?: string; 
   return s || undefined;
 }
 
-export async function loadAiGroundContext(conv: Pick<IConversation, 'partnerId' | 'orderId' | 'pickupPointName'>): Promise<AiGroundContext | null> {
+/** Order statuses in which the customer may still be waiting at a pickup point. */
+const ACTIVE_ORDER_STATUSES = ['pending_cod_approval', 'paid', 'processing', 'printing', 'printed', 'ready_for_pickup', 'dispatched'];
+
+/**
+ * Context the assistant may use. Pickup-point broadcasts are included only for pickup
+ * points of this customer's own active orders at this shop (never for a name stored on
+ * the conversation, which the client chose).
+ */
+export async function loadAiGroundContext(conv: Pick<IConversation, 'partnerId' | 'orderId' | 'customerEmail'>): Promise<AiGroundContext | null> {
   const [partner, order] = await Promise.all([
     Partner.findById(conv.partnerId)
       .select('businessName address phoneNumbers deliveryPoints scheduleSlots cod aiAssistant')
@@ -36,26 +45,36 @@ export async function loadAiGroundContext(conv: Pick<IConversation, 'partnerId' 
       } | null>(),
     conv.orderId
       ? Order.findOne({ orderId: conv.orderId })
-          .select('orderId status paymentMethod paymentStatus amount deliveryNumber expectedDate deliveryOption shiprocket')
+          .select('orderId status paymentMethod paymentStatus amount deliveryNumber expectedDate deliveryOption shiprocket customerInfo.email partnerId')
           .lean<Record<string, any> | null>()
       : null,
   ]);
-
   if (!partner) return null;
-
-  const pickupPointName = order?.deliveryOption?.partnerDeliveryPoint || conv.pickupPointName;
+  const email = String(conv.customerEmail || '').toLowerCase();
   const recentCutoff = new Date(Date.now() - 24 * 3600_000);
-  const latestBroadcast = pickupPointName
+  let pickupPoints: string[] = [];
+  if (email) {
+    const active = await Order.find({
+      'customerInfo.email': email,
+      partnerId: String(conv.partnerId),
+      status: { $in: ACTIVE_ORDER_STATUSES },
+      'deliveryOption.partnerDeliveryPoint': { $exists: true, $nin: [null, ''] },
+    })
+      .select('deliveryOption.partnerDeliveryPoint')
+      .limit(20)
+      .lean<Array<{ deliveryOption?: { partnerDeliveryPoint?: string } }>>();
+    pickupPoints = [...new Set(active.map((o) => o.deliveryOption?.partnerDeliveryPoint).filter((n): n is string => Boolean(n)))];
+  }
+  const latestBroadcast = pickupPoints.length
     ? await PickupBroadcast.findOne({
         partnerId: String(conv.partnerId),
-        pickupPointName,
+        pickupPointName: { $in: pickupPoints },
         createdAt: { $gte: recentCutoff },
       })
         .sort({ createdAt: -1 })
         .select('pickupPointName message createdAt')
         .lean<{ pickupPointName: string; message: string; createdAt: Date } | null>()
     : null;
-
   const activeSlots = (partner.scheduleSlots || []).filter((s) => s.isActive !== false);
   const scheduleSummary = activeSlots.map(
     (s) =>
@@ -191,6 +210,17 @@ async function generateGeminiReply(ctx: AiGroundContext, question: string): Prom
   return { ok: false, reason: lastReason };
 }
 
+/**
+ * Spends one Gemini call for this conversation if today's budgets allow: the per-user
+ * daily limit and the per-conversation daily cap (atomic in Mongo).
+ */
+export async function mayCallGemini(conv: Pick<IConversation, 'conversationId' | 'customerEmail'>): Promise<boolean> {
+  if (!process.env.GEMINI_API_KEY?.trim()) return false;
+  const user = await hitLimit(CHAT_LIMITS.userAiCalls, String(conv.customerEmail || conv.conversationId).toLowerCase());
+  if (!user.success) return false;
+  return claimAiCall(conv.conversationId);
+}
+
 export async function maybeHandleAiAutoReply(opts: {
   conversationId: string;
   messageBody: string;
@@ -228,14 +258,8 @@ export async function maybeHandleAiAutoReply(opts: {
   if (partner.aiAssistant?.enabled === false) return null;
   if (conv.aiPausedUntil && new Date(conv.aiPausedUntil) > new Date()) return null;
 
-  // Prevent duplicate bot messages within 3 seconds
-  const recentBot = await ChatMessage.findOne({
-    conversationId: conv.conversationId,
-    senderType: 'ai_bot',
-    createdAt: { $gte: new Date(Date.now() - 3000) },
-  }).lean();
-  if (recentBot) return null;
-
+  // One bot reply per few seconds per conversation, claimed atomically (racing posts can't both reply)
+  if (!(await claimBotReplySlot(conv.conversationId))) return null;
   let replyBody: string;
   let source: 'escalation' | 'gemini' | 'grounded_fallback' = 'grounded_fallback';
   let usedModel: string | undefined;
@@ -245,7 +269,9 @@ export async function maybeHandleAiAutoReply(opts: {
     replyBody = buildEscalationHandoffMessage(escalation, ctx);
     source = 'escalation';
   } else {
-    const llmReply = await generateGeminiReply(ctx, opts.messageBody);
+    const llmReply = (await mayCallGemini(conv))
+      ? await generateGeminiReply(ctx, opts.messageBody)
+      : ({ ok: false, reason: 'ai_budget_exhausted' } as const);
     if (llmReply.ok) {
       replyBody = llmReply.text;
       source = 'gemini';

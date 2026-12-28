@@ -93,21 +93,38 @@ export async function ensureOrderConversation(opts: {
   return created!;
 }
 
+export class ChatShopUnavailableError extends Error {
+  constructor() {
+    super('This print shop is not available for chat right now.');
+    this.name = 'ChatShopUnavailableError';
+  }
+}
+
+export function shopConversationKey(partnerId: string, customerEmail: string): string {
+  return `shop:${partnerId}:${customerEmail.trim().toLowerCase()}`;
+}
+
+/**
+ * The customer's chat with a shop (one per partner and customer). Only active partners:
+ * a new chat with a deactivated or unknown shop throws ChatShopUnavailableError. The
+ * pickup point is never taken from the client (it decides which broadcasts the
+ * assistant may quote; see loadAiGroundContext).
+ */
 export async function ensureShopConversation(opts: {
   partnerId: string;
   customerEmail: string;
   customerName: string;
   customerPhone?: string;
-  pickupPointName?: string;
 }): Promise<IConversation> {
   await connectDB();
   const email = opts.customerEmail.trim().toLowerCase();
-  const key = `shop:${opts.partnerId}:${email}`;
+  const key = shopConversationKey(opts.partnerId, email);
   const existing = await Conversation.findOne({ key }).lean<IConversation | null>();
   if (existing) return existing;
 
-  const partner = await Partner.findById(opts.partnerId).select('businessName').lean<{ businessName?: string } | null>();
-  if (!partner) throw new Error('Shop not found');
+  if (!/^[0-9a-fA-F]{24}$/.test(opts.partnerId)) throw new ChatShopUnavailableError();
+  const partner = await Partner.findOne({ _id: opts.partnerId, isActive: true }).select('businessName').lean<{ businessName?: string } | null>();
+  if (!partner) throw new ChatShopUnavailableError();
 
   const created = await Conversation.findOneAndUpdate(
     { key },
@@ -120,7 +137,6 @@ export async function ensureShopConversation(opts: {
         customerEmail: email,
         customerName: opts.customerName || 'Customer',
         customerPhone: opts.customerPhone,
-        pickupPointName: opts.pickupPointName,
         status: 'open',
         codApprovalStatus: 'none',
         lastMessageAt: new Date(),

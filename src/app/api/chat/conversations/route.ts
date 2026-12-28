@@ -4,11 +4,13 @@ import connectDB from '@/lib/mongodb';
 import Conversation from '@/models/Conversation';
 import Order from '@/models/Order';
 import { canAccessOrder, isAdminSession, getSessionUser } from '@/lib/authz';
-import { ensureOrderConversation, ensureShopConversation, resolveChatActor } from '@/lib/chat/service';
+import { ChatShopUnavailableError, ensureOrderConversation, ensureShopConversation, resolveChatActor, shopConversationKey } from '@/lib/chat/service';
+import { CHAT_LIMITS, checkChatLimits } from '@/lib/chat/limits';
 
 const createConvSchema = z.object({
   orderId: z.string().trim().min(3).max(64).optional(),
   partnerId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+  // Accepted from old clients but ignored: pickup points come from the customer's own orders
   pickupPointName: z.string().trim().max(200).optional(),
 });
 
@@ -121,14 +123,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Only customers can start a general shop chat' }, { status: 400 });
     }
 
+    // Opening new chats is limited per user (each one has its own assistant budget)
+    if (!(await Conversation.exists({ key: shopConversationKey(parsed.data.partnerId!, actor.email) }))) {
+      const limited = await checkChatLimits([[CHAT_LIMITS.userConversations, actor.email]]);
+      if (limited) return limited;
+    }
     const conversation = await ensureShopConversation({
       partnerId: parsed.data.partnerId!,
       customerEmail: actor.email,
       customerName: actor.name,
-      pickupPointName: parsed.data.pickupPointName,
     });
     return NextResponse.json({ success: true, conversation });
   } catch (error) {
+    if (error instanceof ChatShopUnavailableError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
     console.error('Error creating conversation:', error);
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : 'Failed to open chat' },
