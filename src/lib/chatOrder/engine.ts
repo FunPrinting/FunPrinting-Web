@@ -393,7 +393,8 @@ function greeting(shop: EngineShop | null): BotMessage {
     cards: [
       {
         type: 'products',
-        products: c.products.map((p) => ({ id: p.id, label: p.label, fromPrice: p.fromPrice, unit: p.unit, category: p.category })),
+        // What to print; binding, lamination and plastic files are options on each file
+        products: c.products.filter((p) => p.category !== 'finishing').map((p) => ({ id: p.id, label: p.label, fromPrice: p.fromPrice, unit: p.unit, category: p.category })),
       },
     ],
     buttons,
