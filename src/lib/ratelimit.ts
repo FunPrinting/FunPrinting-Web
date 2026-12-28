@@ -159,3 +159,15 @@ export const photoSheetRateLimit = new Ratelimit({
     prefix: 'ratelimit:photo-sheet',
     analytics: false,
 });
+
+/**
+ * Rate limiter for customer app sign-in (POST /api/customer/device-auth/{code,token,refresh}),
+ * keyed per endpoint and IP. 60 requests per 10 minutes: refresh runs about every 15 minutes
+ * per phone, and many phones can share one mobile-carrier IP.
+ */
+export const customerDeviceAuthRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(60, '10 m'),
+    prefix: 'ratelimit:customer-device-auth',
+    analytics: false,
+});

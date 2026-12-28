@@ -1,19 +1,19 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import Payment from '@/models/Payment';
 import User from '@/models/User';
-import { getCurrentUser } from '@/lib/templateAuth';
+import { getCustomerUser } from '@/lib/authz';
 
 /**
  * GET /api/templates: templates the visitor can use, for the browse page.
  * Public templates, plus the signed-in user's own. Sends only what a card needs: no
  * Word file URLs, form schemas or creator emails.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     await connectDB();
-    const session = await getCurrentUser();
+    const session = await getCustomerUser(request); // web session or customer app token
     const me = session?.email ? await User.findOne({ email: session.email.toLowerCase() }).select('email favoriteTemplateIds').lean<{ _id: unknown; email: string; favoriteTemplateIds?: string[] } | null>() : null;
     const userId = me ? String(me._id) : null;
 

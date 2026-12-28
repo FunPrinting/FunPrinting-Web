@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
       const limited = await checkRateLimit(generationRateLimit, `presign-preview:${getClientIdentifier(request)}`);
       if (limited) return limited;
     } else {
-      const user = await requireUser();
+      const user = await requireUser(request);
       if (user instanceof NextResponse) return user;
     }
 

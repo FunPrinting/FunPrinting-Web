@@ -78,6 +78,11 @@ Rules for new code:
 |---|---|---|---|---|
 | `/api/partner/device-auth/code` | POST | session (approved partner) | One-time sign-in code for an app (PKCE), see docs/PARTNER_AUTH.md | |
 | `/api/partner/device-auth/token` | POST | code + verifier, or refresh token | 15-min access token + rotating 30-day refresh token | |
+| `/api/customer/device-auth/code` | POST | session | Customer app one-time sign-in code (PKCE), see docs/CUSTOMER_AUTH.md | |
+| `/api/customer/device-auth/token` | POST | code + verifier | Customer app 15-min `customer_access` token + rotating 30-day refresh token | |
+| `/api/customer/device-auth/refresh` | POST | refresh token | Rotates the customer app refresh token | |
+| `/api/customer/device-auth/logout` | POST | customer bearer (or refresh token) | Revokes the customer app device | |
+| `/api/customer/me` | GET | session or customer bearer | `{ id, email, name, codBlocked }` | |
 | `/api/partner/devices` | GET, DELETE | partner | Signed-in apps (with `shopId`); sign one out | |
 | `/api/partner/devices/self` | GET, PATCH | partner app token (device) | The calling device; PATCH `{ shopId: string \| null }` picks the shop it prints for (active shop of the same partner) | |
 | `/api/partner/shops` | GET, POST | partner (inactive allowed) | The partner's shops `{ _id, name, code, address, location, phone, openHours, isActive, services, effectiveServices, qrUrl }`; GET creates shop 1 for partners without shops. POST validates with zod; services may only switch on what the partner offers (400) | |
@@ -131,7 +136,7 @@ The central Printer-API path (`printer-status`, `printer-queue/*`, `/api/printer
 
 ## Models (`src/models`)
 
-`Shop` (a partner's physical place with printers: `partnerId`, unique 6-char `code` from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, 2dsphere `location`, `address`, `phone`, `openHours`, partial `services` (unset = same as the partner), `isActive`; collection `shops`; partners without one get shop 1 from their profile via `scripts/migrate-partner-shops.ts` or lazily), `PartnerDevice` (signed-in partner apps; `shopId` = the shop it prints for), `DeviceAuthCode` (one-time sign-in codes), `PrintJob` (one per paid order; collection `print_jobs`; `shopId`), `Payment` (one per payment attempt; amounts in paise, fulfilment steps, events), `WebhookEvent` (processed Razorpay events, 30-day TTL), `ErrorGroup` (error tracking issues, 90-day TTL), `Order` (the only order model; `shopId`; indexes on Razorpay ids, customer email, partner + status, payment status), `PrintJob`, `Partner`, `User`, `Pricing`, `AdminInfo`, `DynamicTemplate`, `CreatorEarning`, `VerificationToken`.
+`Shop` (a partner's physical place with printers: `partnerId`, unique 6-char `code` from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, 2dsphere `location`, `address`, `phone`, `openHours`, partial `services` (unset = same as the partner), `isActive`; collection `shops`; partners without one get shop 1 from their profile via `scripts/migrate-partner-shops.ts` or lazily), `PartnerDevice` (signed-in partner apps; `shopId` = the shop it prints for), `DeviceAuthCode` (one-time sign-in codes), `CustomerDevice` / `CustomerAuthCode` (customer app devices and sign-in codes; collections `customer_devices`, `customer_auth_codes`), `PrintJob` (one per paid order; collection `print_jobs`; `shopId`), `Payment` (one per payment attempt; amounts in paise, fulfilment steps, events), `WebhookEvent` (processed Razorpay events, 30-day TTL), `ErrorGroup` (error tracking issues, 90-day TTL), `Order` (the only order model; `shopId`; indexes on Razorpay ids, customer email, partner + status, payment status), `PrintJob`, `Partner`, `User`, `Pricing`, `AdminInfo`, `DynamicTemplate`, `CreatorEarning`, `VerificationToken`.
 
 Order state today is spread over `status`, `orderStatus` and `paymentStatus`. Phase 3 replaces this with one status field plus a separate payment status, and adds an `OrderEvent` log.
 

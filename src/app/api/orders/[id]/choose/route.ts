@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { withRequestLogger } from '@/lib/logger';
-import { canAccessOrder, getSessionUser } from '@/lib/authz';
+import { canAccessOrder, getCustomerUser } from '@/lib/authz';
 import { checkRateLimit, getClientIdentifier, otpVerifyRateLimit } from '@/lib/ratelimit';
 import connectDB from '@/lib/mongodb';
 import Order from '@/models/Order';
@@ -21,8 +21,8 @@ const tokenSchema = z.string().min(20).max(100);
  * GET  ?token=...                        → { orderId, shop, refundBy }
  * POST { token?, choice: refund | wait }
  */
-async function isOwner(orderId: string): Promise<boolean> {
-  const user = await getSessionUser().catch(() => null);
+async function isOwner(request: Request, orderId: string): Promise<boolean> {
+  const user = await getCustomerUser(request);
   if (!user) return false;
   const order = await Order.findOne({ orderId }).select('customerInfo').lean<{ customerInfo?: { email?: string } } | null>();
   return canAccessOrder(user, order);
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const token = tokenSchema.safeParse(request.nextUrl.searchParams.get('token'));
   const filter: Record<string, unknown> = { orderId: id, status: { $in: WAITING_JOB_STATUSES }, 'customerChoice.sentAt': { $exists: true } };
   if (token.success) filter['customerChoice.tokenHash'] = hashToken(token.data);
-  else if (!(await isOwner(id))) return NextResponse.json({ success: false, error: 'Invalid link' }, { status: 400 });
+  else if (!(await isOwner(request, id))) return NextResponse.json({ success: false, error: 'Invalid link' }, { status: 400 });
 
   const job = await PrintJob.findOne(filter).select('orderId partnerId refundBy acceptedAt firstClaimedAt').lean<{ orderId: string; partnerId?: string; refundBy?: Date; acceptedAt?: Date; firstClaimedAt?: Date } | null>();
   if (!job || job.acceptedAt || job.firstClaimedAt) {
@@ -56,7 +56,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!parsed.success) return NextResponse.json({ success: false, error: 'Invalid request' }, { status: 400 });
   try {
     await connectDB();
-    const ownerVerified = parsed.data.token ? false : await isOwner(id);
+    const ownerVerified = parsed.data.token ? false : await isOwner(request, id);
     if (!parsed.data.token && !ownerVerified) return NextResponse.json({ success: false, error: 'Please sign in' }, { status: 401 });
     const result = await answerCustomerChoice(id, { token: parsed.data.token, ownerVerified }, parsed.data.choice);
     return NextResponse.json({ success: true, ...result });

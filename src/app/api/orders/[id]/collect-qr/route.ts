@@ -15,10 +15,10 @@ import Order from '@/models/Order';
  * with `cashCollected: true`), so this returns 409 for them.
  */
 export async function POST(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
 
   try {

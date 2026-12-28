@@ -13,7 +13,7 @@ const PLACEHOLDER = /\{\{([A-Za-z][A-Za-z0-9_\s]*)\}\}/g;
  * Lists the {{placeholders}} in a Word file the user uploaded (template creation).
  */
 export async function POST(request: NextRequest) {
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   try {
     const { docxBuffer, fileUrl } = await request.json().catch(() => ({}));

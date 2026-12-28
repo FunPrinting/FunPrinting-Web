@@ -16,7 +16,7 @@ export const maxDuration = 30;
  * browser redirects to paymentUrl (a Razorpay Payment Link).
  */
 export async function POST(request: NextRequest) {
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   const log = withRequestLogger(request, { userId: user.id });
 

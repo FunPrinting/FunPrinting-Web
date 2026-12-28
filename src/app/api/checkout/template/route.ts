@@ -13,7 +13,7 @@ export const runtime = 'nodejs';
  * continues document generation with the stored form data.
  */
 export async function POST(request: NextRequest) {
-  const user = await requireUser();
+  const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   const log = withRequestLogger(request, { userId: user.id });
 
