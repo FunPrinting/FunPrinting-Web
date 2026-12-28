@@ -294,10 +294,12 @@ function newOrderDeviceFilter(shopId?: string, now = Date.now()): Record<string,
   };
 }
 
-type NewJob = Pick<IPrintJob, 'jobId' | 'orderId' | 'partnerId' | 'shopId' | 'status' | 'deliveryOption'>;
+type NewJob = Pick<IPrintJob, 'jobId' | 'orderId' | 'partnerId' | 'shopId' | 'status' | 'deliveryOption' | 'paymentMethod'>;
 
 export async function notifyPartnerNewOrder(job: NewJob): Promise<SendOutcome> {
   if (!job.partnerId || !['pending_acceptance', 'queued'].includes(job.status)) return 'skipped';
+  // A COD job exists because the shop just approved it (cod_request announced the order)
+  if (job.paymentMethod === 'cod') return 'skipped';
   await connectDB();
   const tokens = await partnerTokens(job.partnerId, newOrderDeviceFilter(job.shopId));
   if (!tokens.length) return 'no_tokens';

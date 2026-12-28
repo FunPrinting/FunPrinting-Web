@@ -31,7 +31,7 @@ import { claimJob, createJobForOrder, reportJob, MAX_PRINT_FAILURES, resendJob }
 import { cancelJob } from '@/lib/jobs/deadlines';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { settleBackground } from '@/lib/push/background';
-import { markStationSeen, notifyCustomerOrderStatus, pushOrderStatus, STATION_FRESH_MS } from '@/lib/push/notify';
+import { markStationSeen, notifyCustomerOrderStatus, notifyPartnerCodRequest, pushOrderStatus, STATION_FRESH_MS } from '@/lib/push/notify';
 import { partnerContext } from '@/lib/jobs/http';
 import { PATCH as patchOrder } from '@/app/api/partner/orders/[orderId]/route';
 import { POST as codAction } from '@/app/api/partner/orders/[orderId]/cod/route';
@@ -262,8 +262,8 @@ describe('customer: order status, once each, at the real hooks', () => {
     const mine = byToken(CUSTOMER_TOKEN);
     expect(mine.map((m) => [m.data.kind, m.data.orderId])).toEqual([['cod_approved', a], ['cod_declined', b]]);
     expect(mine[1].body).toBe(`North Gate Prints declined Cash on Pickup for order ${b}: We are closed today. You can still order and pay online.`);
-    // the approved COD order became a job: idle phones hear about it
-    expect(kinds(PHONE_IDLE)).toEqual(['new_order']);
+    // the shop approved it itself, so its print job is not announced again
+    expect(kinds(PHONE_IDLE)).toEqual([]);
   });
 
   it('sends nothing (and records nothing) when the customer has no token', async () => {
@@ -374,6 +374,19 @@ describe('partner phones', () => {
     await failTimes(MAX_PRINT_FAILURES);
     await drain();
     expect(byToken(PHONE_IDLE)).toHaveLength(2);
+  });
+
+  it('a COD order waiting for approval goes to idle phones that want new orders, once', async () => {
+    const orderId = await order({ paymentMethod: 'cod', paymentStatus: 'cod_pending', status: 'pending_cod_approval', paidAt: undefined, paymentRef: undefined });
+    expect(await notifyPartnerCodRequest(orderId)).toBe('sent');
+    expect(await notifyPartnerCodRequest(orderId)).toBe('duplicate');
+    expect(sent.map((m) => m.to).sort()).toEqual([PHONE_IDLE, PHONE_NO_CHAT].sort());
+    expect(byToken(PHONE_IDLE)[0]).toMatchObject({
+      title: 'New Cash on Pickup order',
+      body: `Order ${orderId} at North Gate Prints needs your approval before printing.`,
+      priority: 'high',
+      data: { url: '/orders', kind: 'cod_request', orderId },
+    });
   });
 
   it('no partner tokens: no request to Expo', async () => {

@@ -48,7 +48,7 @@ notifications cover them), system messages, admin status overrides, and QR self-
 
 | kind | When | url | Who |
 |---|---|---|---|
-| `new_order` | a print job is created (`createJobForOrder`), priority high | `/` (Jobs tab) | phones with `pushPrefs.newOrders` on, **no station heartbeat in the last 3 minutes**, and set to this shop (or no shop) |
+| `new_order` | a print job is created (`createJobForOrder`), priority high; not for COD jobs (the shop just approved those) | `/` (Jobs tab) | phones with `pushPrefs.newOrders` on, **no station heartbeat in the last 3 minutes**, and set to this shop (or no shop) |
 | `cod_request` | a Cash on Pickup order waits for approval (checkout) | `/orders` | same as `new_order` |
 | `chat_message` | customer message (not order-assistant button taps) | `/messages` | phones with `pushPrefs.chat` on |
 | `job_attention` | the job failed 3 times in a row (again after a retry) | `/` | every phone of the partner |
