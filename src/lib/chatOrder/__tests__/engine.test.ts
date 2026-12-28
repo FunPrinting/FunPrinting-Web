@@ -210,6 +210,11 @@ describe('engine: quote and payment', () => {
     expect(ok.effects[0]).toMatchObject({ type: 'checkout', method: 'cod' });
     const placed = handleEvent(ok.draft, { type: 'checkout_created', result: { referenceId: 'ORD9', paymentUrl: '/orders/ORD9', orderId: 'ORD9', isCod: true, total: 10500 } }, ctx);
     expect(placed.replies[0].cards?.[0]).toMatchObject({ type: 'payment', status: 'cod_placed', total: 10500 });
+    expect(placed.draft.state).toBe('awaiting_payment');
+    // Cash is paid at pickup: collecting the order completes the draft
+    const collected = handleEvent(placed.draft, { type: 'order_status', orderId: 'ORD9', status: 'completed' }, ctx);
+    expect(collected.draft.state).toBe('paid');
+    expect(handleEvent(placed.draft, { type: 'order_status', orderId: 'ORD9', status: 'cancelled' }, ctx).draft.state).toBe('cancelled');
   });
 
   it('order status updates are posted once each, for this draft’s order only', () => {

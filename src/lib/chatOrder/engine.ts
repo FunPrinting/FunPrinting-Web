@@ -780,7 +780,10 @@ export function handleEvent(draft: OrderDraftData, event: ChatOrderEvent, ctx: E
 
     case 'order_status': {
       if (!draft.orderId || draft.orderId !== event.orderId || draft.statusPosted.includes(event.status)) return result(draft, []);
-      const next: OrderDraftData = { ...draft, statusPosted: [...draft.statusPosted, event.status] };
+      let next: OrderDraftData = { ...draft, statusPosted: [...draft.statusPosted, event.status] };
+      // Cash on Pickup is paid when collected; a cancelled or refunded order ends the draft
+      if (draft.state === 'awaiting_payment' && (event.status === 'completed' || event.status === 'delivered')) next = { ...next, state: 'paid' };
+      if (event.status === 'cancelled' || event.status === 'refunded') next = { ...next, state: 'cancelled' };
       const label = statusText(event.status, draft, shop);
       if (!label) return result(next, []);
       return result(next, [
