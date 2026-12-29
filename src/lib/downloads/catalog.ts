@@ -278,12 +278,12 @@ const ARCH_LABEL: Record<Os, Partial<Record<Arch, string>>> = {
   android: {},
   ios: {},
   windows: { x64: 'Windows (64-bit)', arm64: 'Windows on Arm', ia32: 'Windows (32-bit)', universal: 'Windows' },
-  macos: { arm64: 'Apple Silicon (M1 or newer)', x64: 'Intel Mac', universal: 'Any Mac' },
+  macos: { arm64: 'Apple Silicon', x64: 'Intel Mac', universal: 'Any Mac' },
   linux: { x64: 'Linux (x64)', arm64: 'Linux (Arm64)', ia32: 'Linux (32-bit)', universal: 'Linux' },
 };
 const OS_LABEL: Record<Os, string> = { android: 'Android', ios: 'iPhone', windows: 'Windows', macos: 'Mac', linux: 'Linux' };
 
-/** Button text, e.g. "Download for Apple Silicon (M1 or newer) (.dmg)". */
+/** Button text, e.g. "Download for Apple Silicon (.dmg)". */
 export function fileLabel(f: DownloadFile): string {
   const target = (f.arch && ARCH_LABEL[f.os][f.arch]) || OS_LABEL[f.os];
   return f.ext === 'apk' ? 'Download APK' : `Download for ${target} (.${f.ext})`;
