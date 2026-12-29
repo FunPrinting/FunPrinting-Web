@@ -16,6 +16,8 @@ async function openShopMap(page: Page) {
   await stubOrderPage(page);
   // Step 1 ("Where to print") has the shop list and its map
   await page.goto('/order');
+  // Other shops are listed only after "Change shop"
+  await page.getByRole('button', { name: 'Change shop' }).click();
   await expect(page.getByRole('listitem').filter({ hasText: SHOP.businessName })).toBeVisible();
   await page.getByRole('tab', { name: 'Map' }).click();
   await expect(page.getByTestId('fp-map')).toBeVisible();

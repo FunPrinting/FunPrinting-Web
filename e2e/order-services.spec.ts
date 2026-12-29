@@ -57,8 +57,13 @@ test.describe('the 4-step order flow', () => {
     await expect(selected).toContainText(SHOP.businessName);
     await expect(selected).toContainText('1.4 km');
     await expect(page.getByTestId('shop-prices')).toHaveText('A4 B&W ₹2/page · Colour ₹10/page · A3 ₹4/page · Binding from ₹30');
-    await expect(page.getByRole('tab', { name: 'Map' })).toBeVisible();
+    // Other shops stay hidden until "Change shop", so step 1 is just the chosen shop and Continue
+    await expect(page.getByRole('tab', { name: 'Map' })).toBeHidden();
     await expect(page.getByRole('button', { name: 'Scan shop QR' })).toBeVisible();
+    await visibleButton(page, 'Change shop').click();
+    await expect(page.getByRole('tab', { name: 'Map' })).toBeVisible();
+    await visibleButton(page, 'Hide other shops').click();
+    await expect(page.getByRole('tab', { name: 'Map' })).toBeHidden();
 
     await visibleButton(page, 'Continue').click();
     await expect(activeStep(page)).toContainText('What to print');

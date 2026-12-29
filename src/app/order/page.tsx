@@ -107,6 +107,8 @@ function OrderPageContent() {
   const [files, setFiles] = useState<OrderFile[]>([]);
   const [counting, setCounting] = useState(false);
   const [shop, setShop] = useState<ShopChoice | undefined>();
+  // Step 1: other shops are listed only when the customer asks to change
+  const [shopListOpen, setShopListOpen] = useState(false);
   const [printingPrice, setPrintingPrice] = useState<number | null>(null);
   const [delivery, setDelivery] = useState<DeliveryAddress>({ type: 'pickup' });
   const [speed, setSpeed] = useState<DeliverySpeedChoice>('standard');
@@ -1003,7 +1005,8 @@ function OrderPageContent() {
                 onEdit={() => goTo('shop')}
                 description="We picked the nearest shop for you. Change it from the list or the map, or scan the shop’s QR code."
                 persistent={
-                  <div className="space-y-3">
+                  // Hidden, not unmounted: the shop list keeps pricing the order
+                  <div className={cn('space-y-3', !shopListOpen && shop && 'hidden')}>
                     <h3 className="text-sm font-semibold">Choose another shop</h3>
                     <ShopPicker
                       files={files}
@@ -1030,6 +1033,11 @@ function OrderPageContent() {
                 }
                 footer={
                   <div className="flex flex-wrap items-center justify-between gap-3">
+                    {shop ? (
+                      <Button variant="outline" aria-expanded={shopListOpen} onClick={() => setShopListOpen((o) => !o)}>
+                        <Store aria-hidden />{shopListOpen ? 'Hide other shops' : 'Change shop'}
+                      </Button>
+                    ) : null}
                     <Button variant="outline" onClick={() => setScanOpen(true)}><QrCode aria-hidden />Scan shop QR</Button>
                     <div className="max-lg:hidden">{continueButton(continueFromShop, !shop)}</div>
                   </div>

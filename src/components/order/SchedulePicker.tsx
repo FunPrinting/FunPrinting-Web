@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Calendar, Clock, Loader2 } from 'lucide-react';
+import { Calendar, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DayAvailability, ScheduledSlotSelection, ScheduleTarget } from '@/lib/scheduling';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -226,39 +226,19 @@ export function SchedulePicker({
 
         {activeDay && activeDay.slots.length > 0 ? (
           <div className="space-y-2.5">
-            <Select value={value?.slotId || ''} onValueChange={handleSelectTime}>
-              <SelectTrigger className="h-11 w-full sm:max-w-sm">
-                <Clock className="size-4 text-muted-foreground" aria-hidden />
-                <SelectValue placeholder="Available times" />
-              </SelectTrigger>
-              <SelectContent>
-                {activeDay.slots.map((slot) => (
-                  <SelectItem key={slot.id} value={slot.id} disabled={slot.isFull}>
-                    <span className="flex items-center gap-2">
-                      <span>{slot.label}</span>
-                      {slot.isFull ? (
-                        <span className="text-xs text-destructive">(Full)</span>
-                      ) : slot.remaining !== null && slot.remaining <= 5 ? (
-                        <span className="text-xs text-amber-600 dark:text-amber-400">({slot.remaining} left)</span>
-                      ) : null}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
 
-            {/* Quick tap chips for fast mobile selection */}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Pickup time">
               {activeDay.slots.map((slot) => {
                 const isSelected = value?.date === activeDay.date && value?.slotId === slot.id;
                 return (
                   <button
                     key={slot.id}
                     type="button"
+                    aria-pressed={isSelected}
                     disabled={slot.isFull}
                     onClick={() => handleSelectTime(slot.id)}
                     className={cn(
-                      'rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
+                      'rounded-lg border px-3 py-2 text-sm font-medium transition-colors',
                       slot.isFull
                         ? 'cursor-not-allowed border-dashed bg-muted/50 text-muted-foreground line-through opacity-60'
                         : isSelected
