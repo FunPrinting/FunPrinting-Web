@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { Banknote, CalendarClock, CheckCircle2, FileText, Loader2, Lock, MapPin, ShoppingCart, Store, Truck } from 'lucide-react';
+import { ArrowRight, Banknote, CalendarClock, FileText, ImageUp, LayoutTemplate, Loader2, Lock, MapPin, MessageSquare, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
@@ -15,18 +15,20 @@ import type { ScheduledSlotSelection } from '@/lib/scheduling';
 import { FileCard } from '@/components/order/FileCard';
 import { FileDropzone } from '@/components/order/FileDropzone';
 import { PhotoSheetBuilder, type PhotoSheetReady } from '@/components/photo/PhotoSheetBuilder';
-import { ServiceStep, type ShopProductsSeed } from '@/components/order/ServiceStep';
+import { ScanShopDialog } from '@/components/order/ScanShopDialog';
+import { StepProgress, StepSection, stepHeadingId, type StepStatus } from '@/components/order/OrderSteps';
 import { isPhotoProductId, type PhotoProductId } from '@/lib/photo/layout';
 import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
 import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
-import { applyServiceToFile, EMPTY_SELECTION, finishingOptions, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
-import { useShopProducts } from '@/lib/order/useShopProducts';
-import { getProduct, type ProductId } from '@/lib/catalog';
+import { EMPTY_SELECTION, finishingOptions, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
+import { useShopProducts, type ShopProductsSeed } from '@/lib/order/useShopProducts';
+import { clampStep, completedSteps, filesLine, furthestStep, initialStep, nextStep, offeredPhotoProducts, optionsLine, paperSizesFor, parseStep, photoProductFromParam, pickupLine, shopLine, shopPriceLine, STEPS, stepIndex, stepInfo, type StepId, type StepState } from '@/lib/order/steps';
 import { addToCart, dataUrlToFile, fileToDataUrl, generateCartId, getCart, getCartItem, removeFromCart, updateCartItem, type CartItem } from '@/lib/cartUtils';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Separator } from '@/components/ui/separator';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -100,7 +102,7 @@ function blocker(
 function OrderPageContent() {
   const router = useRouter();
   const search = useSearchParams();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [files, setFiles] = useState<OrderFile[]>([]);
   const [counting, setCounting] = useState(false);
@@ -130,10 +132,48 @@ function OrderPageContent() {
   // Binding types, lamination and plastic files the chosen shop offers, shown on each document
   const shopProducts = useShopProducts(shop, shopSeed);
   const finishing = useMemo(() => finishingOptions(shopProducts), [shopProducts]);
-  // Step 1: the service card the customer tapped (preselected by ?product=) and the options it presets
-  const [service, setService] = useState(() => selectService(EMPTY_SELECTION, search.get('product')));
+  // A shop link's ?product= presets the options of new documents (paper size, finishing)
+  const [service] = useState(() => selectService(EMPTY_SELECTION, search.get('product')));
   const productPreset = useMemo(() => presetForNewFiles(service), [service]);
+  const paperSizes = useMemo(() => paperSizesFor(shopProducts), [shopProducts]);
+  const offeredPhotos = useMemo(() => offeredPhotoProducts(shopProducts), [shopProducts]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [scanOpen, setScanOpen] = useState(false);
+
+  // ── Steps: one page, one step open at a time; ?step= follows the open step ──
+  const [active, setActive] = useState<StepId>(() =>
+    initialStep({ shop: shopCode, product: search.get('product'), step: search.get('step'), editCartItem: search.get('editCartItem'), checkout: search.get('checkout') })
+  );
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const focusStep = useRef(false);
+  const setStepInUrl = useCallback((id: StepId, push: boolean) => {
+    const qs = new URLSearchParams(window.location.search);
+    const n = String(stepInfo(id).n);
+    if (qs.get('step') === n) return;
+    qs.set('step', n);
+    window.history[push ? 'pushState' : 'replaceState'](null, '', `${window.location.pathname}?${qs}`);
+  }, []);
+  /** Open a step, move focus to its heading, and add a history entry (browser back returns here). */
+  const goTo = useCallback(
+    (id: StepId, { push = true }: { push?: boolean } = {}) => {
+      activeRef.current = id;
+      focusStep.current = true;
+      setActive(id);
+      setStepInUrl(id, push);
+    },
+    [setStepInUrl]
+  );
+  useEffect(() => {
+    if (!focusStep.current) return;
+    focusStep.current = false;
+    const raf = requestAnimationFrame(() => {
+      const heading = document.getElementById(stepHeadingId(active));
+      heading?.focus({ preventScroll: true });
+      heading?.closest('section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
   // Cart items loaded by "Checkout": removed from the cart once payment starts
   const fromCart = useRef<string[]>([]);
   const receipts = useRef(new Map<string, string>());
@@ -285,6 +325,8 @@ function OrderPageContent() {
     }
     setFiles((prev) => [...prev, ...added]);
     setCounting(false);
+    // Adding a document on "What to print" moves on to "How to print"
+    if (added.length && activeRef.current === 'files') goTo('options');
 
     // Immediately preprocess & upload documents in the background
     if (isAuthenticated) {
@@ -292,7 +334,7 @@ function OrderPageContent() {
         uploadSingleFile(doc.id, doc.file).catch(() => {});
       }
     }
-  }, [isAuthenticated, uploadSingleFile, productPreset]);
+  }, [isAuthenticated, uploadSingleFile, productPreset, goTo]);
 
   // Photo sheets are a finished PDF: only the number of sheets (copies) can change
   const updateFile = (id: string, patch: Partial<PrintOptions>) =>
@@ -309,6 +351,7 @@ function OrderPageContent() {
     receipts.current.set(doc.id, sheet.receipt);
     setFiles((prev) => [...prev, doc]);
     setPhotoOpen(false);
+    goTo('options');
   };
   const openPhotoSheet = (product?: PhotoProductId, products?: PhotoProductId[]) => {
     setPhotoChoice({ product, products });
@@ -334,20 +377,13 @@ function OrderPageContent() {
     receipts.current.delete(id);
   };
 
-  // ── Step 1: choosing a service ────────────────────────────────────
-  const chooseService = (id: ProductId) => {
-    setService((s) => selectService(s, id));
-    // Finishing (binding, lamination, plastic file) also applies to documents already added
-    if (getProduct(id)?.category === 'finishing') setFiles((prev) => prev.map((f) => applyServiceToFile(f, id)));
-  };
-  const showShopPicker = () => {
-    setShopFromLink('off');
-    requestAnimationFrame(() => document.getElementById('shop-step')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  };
+  /** A scanned or typed shop code: open that shop, then move on from "Where to print". */
   const openShopCode = (code: string) => {
     setShopFromLink('loading');
     setShopRequest((r) => ({ code, n: (r?.n ?? 0) + 1 }));
-    router.push(`/order?shop=${encodeURIComponent(code)}`, { scroll: false });
+    const qs = new URLSearchParams(window.location.search);
+    qs.set('shop', code);
+    window.history.replaceState(null, '', `${window.location.pathname}?${qs}`);
   };
 
   useEffect(() => () => {
@@ -370,16 +406,18 @@ function OrderPageContent() {
         setShop({ id: s.partnerId, shopId: s.id, code: s.code, name: s.name, address: [s.address?.street, s.address?.city].filter(Boolean).join(', ') || undefined });
         if (Array.isArray(data.products)) setShopSeed({ code: s.code, products: data.products });
         setShopFromLink('pinned');
+        if (shopRequest.n > 0 && activeRef.current === 'shop') goTo(filesRef.current.length ? 'options' : 'files');
       })
       .catch(() => {
         if (stale) return;
         toast.error('We could not find that shop. Choose a shop near you instead.');
         setShopFromLink('off');
+        goTo('shop', { push: false });
       });
     return () => {
       stale = true;
     };
-  }, [shopRequest]);
+  }, [shopRequest, goTo]);
 
   // ── Arriving from elsewhere: Google sign-in, cart, a template ───────
   useEffect(() => {
@@ -389,13 +427,17 @@ function OrderPageContent() {
     if (draft) {
       setFiles(draft.files.map(({ file, pages, estimatedPages, ...options }) => makeFile(file, pages, options, estimatedPages)));
       setDelivery(draft.delivery);
+      if (draft.files.length) goTo('options', { push: false });
       return;
     }
 
     const editId = search.get('editCartItem');
     if (editId) {
       const item = getCartItem(editId);
-      if (!item) toast.error('That cart item no longer exists.');
+      if (!item) {
+        toast.error('That cart item no longer exists.');
+        router.replace('/order');
+      }
       else {
         setFiles([fromCartItem(item)]);
         setEditingCartId(editId);
@@ -445,6 +487,54 @@ function OrderPageContent() {
   const sums = printingPrice === null ? null : totals(printingPrice, shownDelivery);
   const problem = blocker(files, shop, delivery, deliveryCharge, printingPrice, scheduledSlot);
   const weightKg = useMemo(() => parcelWeight(files), [files]);
+
+  const stepState: StepState = {
+    hasShop: Boolean(shop) || shopFromLink === 'loading',
+    fileCount: files.length,
+    filesOk: files.every((f) => !fileProblem(f)),
+    readyToPay: !problem,
+  };
+  const stepStateRef = useRef(stepState);
+  stepStateRef.current = stepState;
+  const completed = completedSteps(stepState);
+  const furthest = furthestStep(stepState);
+  const canOpen = (id: StepId) => stepIndex(id) <= stepIndex(furthest);
+  const statusOf = (id: StepId): StepStatus => (id === active ? 'active' : completed[id] ? 'done' : 'upcoming');
+
+  // The URL always names the open step, so browser back/forward moves between steps
+  useEffect(() => {
+    if (!search.get('editCartItem')) setStepInUrl(activeRef.current, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on arrival
+  }, []);
+  const urlStep = search.get('step');
+  const editParam = search.get('editCartItem');
+  useEffect(() => {
+    const want = parseStep(urlStep);
+    if (!want || want === activeRef.current || editParam) return;
+    focusStep.current = true;
+    setActive(clampStep(want, stepStateRef.current));
+  }, [urlStep, editParam]);
+  // A step that can no longer be open (the last document was removed, the QR shop failed) gives way
+  const clamped = clampStep(active, stepState);
+  useEffect(() => {
+    if (!editParam && clamped !== active) goTo(clamped, { push: false });
+  }, [clamped, active, editParam, goTo]);
+
+  // A shop link for a photo product (?product=passport_photo) opens the photo builder on "What to print"
+  const photoParam = photoProductFromParam(search.get('product'));
+  const photoOpened = useRef(false);
+  useEffect(() => {
+    if (!photoParam || photoOpened.current || active !== 'files' || authLoading || shopFromLink === 'loading' || shopProducts === undefined) return;
+    photoOpened.current = true;
+    const offered = offeredPhotos;
+    if (offered && !offered.includes(photoParam)) {
+      if (!offered.length) return void toast.error('This shop doesn’t print photos. Upload documents instead.');
+      openPhotoSheet(offered[0], offered);
+      return;
+    }
+    openPhotoSheet(photoParam, offered?.length ? offered : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openPhotoSheet only reads state
+  }, [photoParam, active, authLoading, shopFromLink, shopProducts, offeredPhotos]);
 
   useEffect(() => {
     if (delivery.type !== 'pickup' || !shop?.id || printingPrice === null) {
@@ -641,21 +731,237 @@ function OrderPageContent() {
       ? `Place COD Order (${rupees(shownTotal)})`
       : `Pay ${rupees(shownTotal)}`
     : 'Pay';
-
   // ── Layout ─────────────────────────────────────────────────────────
-  const step = (n: number, done: boolean) => (
-    <span className={cn('grid size-7 shrink-0 place-items-center rounded-full text-sm font-semibold', done ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')} aria-hidden>
-      {done ? <CheckCircle2 className="size-4" /> : n}
-    </span>
+  const shopName = shop ? (shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name) : null;
+  const priceLine = shopPriceLine(shopProducts, shop?.colorRate);
+  const chatHref = shop?.code ? `/chat?shop=${encodeURIComponent(shop.code)}` : '/chat';
+  const showPhotoCard = offeredPhotos === undefined || offeredPhotos.length > 0;
+  const totalText = shownTotal !== null ? rupees(shownTotal) : null;
+
+  const continueFromShop = () => {
+    if (!shop) return toast.error('Choose a print shop first');
+    goTo(nextStep('shop', stepState));
+  };
+  const continueFromOptions = () => {
+    const bad = files.find((f) => fileProblem(f));
+    if (bad) return toast.error(`${bad.file.name}: ${fileProblem(bad)}`);
+    if (!files.length) return goTo('files');
+    goTo('pickup');
+  };
+
+  const fileCards = files.map((f, i) => (
+    <FileCard
+      key={f.id}
+      file={f}
+      index={i}
+      finishing={finishing}
+      paperSizes={paperSizes}
+      onChange={(patch) => updateFile(f.id, patch)}
+      onRemove={() => removeFile(f.id)}
+      onRetryUpload={() => {
+        void uploadSingleFile(f.id, f.file).catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Upload failed');
+        });
+      }}
+    />
+  ));
+
+  const breakdown = (
+    <dl className="space-y-1.5 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <dt className="text-muted-foreground">Printing</dt>
+        <dd className="tabular-nums font-medium">
+          {printingPrice !== null ? rupees(printingPrice) : <span className="text-xs font-normal text-muted-foreground">{files.length ? 'Calculating…' : 'Add a document'}</span>}
+        </dd>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <dt className="flex items-center gap-1.5 text-muted-foreground"><Truck className="size-4" aria-hidden />{delivery.type === 'delivery' ? 'Delivery' : 'Pickup'}</dt>
+        <dd className="tabular-nums">{delivery.type === 'pickup' ? 'Free' : deliveryCharge === null ? 'Choose' : rupees(deliveryCharge)}</dd>
+      </div>
+      {sums && (!usingCod || shownFee > 0) ? (
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-muted-foreground">{usingCod ? 'Cash handling fee' : 'Processing fee (3%)'}</dt>
+          <dd className="tabular-nums">{rupees(shownFee)}</dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+
+  const paymentChoice = (
+    <div className="space-y-3">
+      <h3 className="text-sm font-semibold" id="payment-method-label">Payment method</h3>
+      {delivery.type === 'pickup' ? (
+        <>
+          <div role="radiogroup" aria-labelledby="payment-method-label" className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!usingCod}
+              onClick={() => setPaymentMethod('online')}
+              className={cn(
+                'rounded-xl border p-4 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                !usingCod ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'bg-background hover:bg-muted/50'
+              )}
+            >
+              <span className="flex items-center gap-2 font-medium"><Lock className="size-4 text-primary" aria-hidden />Razorpay</span>
+              <span className="mt-1 block text-xs text-muted-foreground">UPI · Cards · NetBanking</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={usingCod}
+              disabled={!codInfo?.eligible}
+              onClick={() => codInfo?.eligible && setPaymentMethod('cod')}
+              className={cn(
+                'rounded-xl border p-4 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                usingCod ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'bg-background hover:bg-muted/50'
+              )}
+            >
+              <span className="flex items-center gap-2 font-medium"><Banknote className="size-4 text-primary" aria-hidden />Cash on Pickup</span>
+              <span className="mt-1 block text-xs text-muted-foreground">
+                {codInfo?.eligible ? (codInfo.cashFee > 0 ? `+${rupees(codInfo.cashFee)} cash fee` : 'Approved in chat') : 'Unavailable'}
+              </span>
+            </button>
+          </div>
+          {codInfo && !codInfo.eligible && codInfo.reason ? (
+            <p className="text-xs text-muted-foreground">{codInfo.reason}</p>
+          ) : usingCod ? (
+            <p className="text-xs text-muted-foreground">Shop approves in chat before printing. Pay cash at the counter when collecting; the shop confirms it.</p>
+          ) : null}
+        </>
+      ) : (
+        <p className="flex items-center gap-2 rounded-xl border bg-muted/30 p-4 text-sm">
+          <Lock className="size-4 text-primary" aria-hidden />
+          Pay online with Razorpay (UPI, cards, NetBanking). Cash is only for pickup orders.
+        </p>
+      )}
+    </div>
+  );
+
+  const payButton = (
+    <Button size="lg" className="h-12 w-full text-base" onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>
+      {paying ? <Loader2 className="animate-spin" /> : <Lock />}
+      {payLabel}
+    </Button>
+  );
+
+  const continueButton = (onClick: () => void, disabled?: boolean, label = 'Continue') => (
+    <Button size="lg" className="h-12 w-full text-base sm:w-auto sm:min-w-48" onClick={onClick} disabled={disabled}>
+      {label}
+      <ArrowRight aria-hidden />
+    </Button>
+  );
+
+  // The current step's main button, for the phone's bottom bar
+  const mobileAction =
+    active === 'shop' ? (
+      <Button onClick={continueFromShop} disabled={!shop}>Continue<ArrowRight aria-hidden /></Button>
+    ) : active === 'files' ? (
+      files.length ? <Button onClick={() => goTo('options')}>Continue<ArrowRight aria-hidden /></Button> : null
+    ) : active === 'options' ? (
+      <Button onClick={continueFromOptions} disabled={!stepState.filesOk || !files.length}>Continue<ArrowRight aria-hidden /></Button>
+    ) : (
+      <Button onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>{paying ? <Loader2 className="animate-spin" /> : null}{payLabel}</Button>
+    );
+  const mobileHint =
+    active === 'shop'
+      ? shop ? shopName : 'Finding the nearest shop…'
+      : active === 'files'
+      ? files.length ? filesLine(files) : 'Add a document to continue'
+      : active === 'options'
+      ? files.find((f) => fileProblem(f)) ? fileProblem(files.find((f) => fileProblem(f))!) : 'Total'
+      : problem && isAuthenticated ? problem : 'Total';
+
+  const summary = (
+    <Card>
+      <CardHeader><CardTitle>Your order</CardTitle></CardHeader>
+      <CardContent className="space-y-4 text-sm">
+        {!editingCartId ? (
+          <div className="flex items-start gap-2.5">
+            <Store className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <div className="min-w-0">
+              {shop ? (
+                <>
+                  <p className="truncate font-medium" title={shopName ?? undefined}>{shopName}</p>
+                  {shop.distance !== undefined ? <p className="text-xs text-muted-foreground">{shop.distance.toFixed(1)} km away</p> : null}
+                </>
+              ) : (
+                <p className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" aria-hidden />Finding the nearest shop…</p>
+              )}
+            </div>
+          </div>
+        ) : null}
+        {files.length ? (
+          <ul className="space-y-2.5">
+            {files.map((f) => {
+              const { base, ext } = splitFileName(f.file.name);
+              return (
+                <li key={f.id} className="flex min-w-0 items-start gap-2.5">
+                  <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-medium" title={f.file.name}>{base}</span>
+                      {ext ? <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold uppercase text-muted-foreground">{ext}</span> : null}
+                    </div>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {f.pages} {f.pages === 1 ? 'page' : 'pages'}{f.estimatedPages ? ' (est)' : ''} · {describeOptions(f)}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="flex items-center gap-2.5 text-xs text-muted-foreground"><FileText className="size-4 opacity-60" aria-hidden />No documents added yet.</p>
+        )}
+        {!editingCartId ? (
+          <>
+            <div className="flex items-start gap-2.5">
+              <CalendarClock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <p className="min-w-0 text-xs text-muted-foreground">
+                {pickupLine({ type: delivery.type, deliveryPoint: shop?.deliveryPoint, shopName: shop?.name, city: delivery.type === 'delivery' ? delivery.city : undefined, slot: scheduledSlot })}
+              </p>
+            </div>
+            <Separator />
+            {breakdown}
+            <Separator />
+            <div className="flex items-baseline justify-between">
+              <span className="font-medium">Total</span>
+              {totalText ? (
+                <span className="text-2xl font-semibold tabular-nums">{totalText}</span>
+              ) : (
+                <span className="text-sm text-muted-foreground">{files.length ? (shop ? 'Calculating…' : 'Choose a shop') : 'Add a document'}</span>
+              )}
+            </div>
+            {files.length ? (
+              <Button variant="outline" className="w-full" onClick={addAllToCart} disabled={addingToCart || paying}>
+                {addingToCart ? <Loader2 className="animate-spin" /> : <ShoppingCart />}Save to cart for later
+              </Button>
+            ) : null}
+          </>
+        ) : (
+          <div className="space-y-2">
+            <Button className="w-full" onClick={saveCartEdit} disabled={!files.length}>Save changes</Button>
+            <Button variant="outline" className="w-full" asChild><Link href="/cart">Cancel</Link></Button>
+          </div>
+        )}
+        {isAnyUploading ? (
+          <div className="flex items-center gap-2 rounded-lg border bg-muted/40 p-2.5 text-xs text-muted-foreground" role="status">
+            <div className="size-2 shrink-0 animate-ping rounded-full bg-primary" />
+            <span className="truncate">Uploading documents in background…</span>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-32 pt-10 sm:px-6 lg:pb-16">
+    <div className="mx-auto max-w-6xl px-4 pb-32 pt-8 sm:px-6 sm:pt-10 lg:pb-16">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">{editingCartId ? 'Edit cart item' : 'Order prints'}</h1>
           <p className="mt-1 text-muted-foreground">
-            {editingCartId ? 'Change the print options, then save.' : 'Upload documents, choose a shop near you, and pick them up or get them delivered.'}
+            {editingCartId ? 'Change the print options, then save.' : 'Four quick steps: choose a shop, add your files, set the options, then pick up and pay.'}
           </p>
         </div>
         {!editingCartId && cartCount ? (
@@ -663,395 +969,254 @@ function OrderPageContent() {
         ) : null}
       </div>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="space-y-6 min-w-0">
-          {/* 1. Service */}
-          {editingCartId ? null : (
-            <ServiceStep
-              shop={shop}
-              shopLoading={shopFromLink === 'loading'}
-              shopProductsSeed={shopSeed}
-              selectedId={service.selectedId}
-              onSelect={chooseService}
-              onChooseFiles={() => fileInput.current?.click()}
-              onChoosePhotos={(product, offered) => openPhotoSheet(product, offered)}
-              onChooseShop={showShopPicker}
-              onShopCode={openShopCode}
-              hasFiles={files.length > 0}
-              busy={counting}
-              stepBadge={step(1, Boolean(service.selectedId))}
-            />
-          )}
-
-          {/* 2. Documents */}
-          <Card>
-            <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-              {step(editingCartId ? 1 : 2, files.length > 0 && files.every((f) => !fileProblem(f)))}
-              <div className="flex-1">
-                <CardTitle>Documents</CardTitle>
-                <CardDescription>Each document has its own print options.</CardDescription>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {files.map((f, i) => (
-                <FileCard
-                  key={f.id}
-                  file={f}
-                  index={i}
-                  finishing={finishing}
-                  onChange={(patch) => updateFile(f.id, patch)}
-                  onRemove={() => removeFile(f.id)}
-                  onRetryUpload={() => {
-                    void uploadSingleFile(f.id, f.file).catch((err) => {
-                      toast.error(err instanceof Error ? err.message : 'Upload failed');
-                    });
-                  }}
-                />
-              ))}
-              {editingCartId ? null : files.length ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <FileDropzone compact inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
-                  {counting ? <span className="text-sm text-muted-foreground">Counting pages…</span> : null}
-                </div>
-              ) : (
-                <>
-                  <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
-                  <p className="text-center text-sm text-muted-foreground">
-                    Need a resume or form? <Link href="/templates" className="font-medium text-primary hover:underline">Fill in a template</Link>, then print it here.
-                  </p>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* 3. Shop */}
-          {!editingCartId && (
-            <Card id="shop-step" className="scroll-mt-24 overflow-hidden">
-              <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-                {step(3, Boolean(shop))}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <CardTitle>Print shop & pickup location</CardTitle>
-                    {shop?.distance !== undefined && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        <MapPin className="size-3" />
-                        {shop.distance.toFixed(1)} km away
-                      </span>
-                    )}
-                  </div>
-                  <CardDescription>
-                    {shop
-                      ? files.length
-                        ? `Selected: ${shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name} · Instant quote for your documents`
-                        : `Selected: ${shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name} · Upload documents to calculate total`
-                      : 'Finding approved print shops & pickup locations near you…'}
-                  </CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {shopFromLink === 'pinned' && shop ? (
-                  <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Store className="size-4 shrink-0 text-primary" aria-hidden />
-                      <span className="truncate">Printing at <strong>{shop.name}</strong></span>
-                    </span>
-                    <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={() => setShopFromLink('off')}>
-                      Change
-                    </Button>
-                  </div>
-                ) : null}
-                {/* Stays mounted while a QR-link shop is shown, so it still prices the order */}
-                <div className={cn(shopFromLink === 'pinned' && 'hidden')}>
-                <ShopPicker
-                  files={files}
-                  autoSelect={shopFromLink === 'off'}
-                  value={shop}
-                  onChange={(choice, price) => {
-                    const changed = choice.id !== shop?.id || choice.shopId !== shop?.shopId || choice.deliveryPoint !== shop?.deliveryPoint;
-                    setShop(choice);
-                    setPrintingPrice(price);
-                    if (changed) {
-                      setScheduledSlot(null);
-                      if (choice.deliveryPoint) {
-                        setDelivery({ type: 'pickup' });
-                        setDeliveryCharge(0);
-                      } else {
-                        const delivers = Boolean(choice.delivery?.courier || choice.delivery?.self);
-                        if (!delivers) setDelivery((d) => ({ ...d, type: 'pickup' }));
-                        setDeliveryCharge(delivers && delivery.type === 'delivery' ? null : 0);
-                      }
-                    }
-                  }}
-                />
-                </div>
-                {shop?.deliveryPoint ? (
-                  <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-foreground">
-                    <span className="flex items-center gap-2">
-                      <Store className="size-4 text-primary shrink-0" aria-hidden />
-                      <span>Free pickup at <strong>{shop.deliveryPoint}</strong> (delivered by {shop.name})</span>
-                    </span>
-                    <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">Free Pickup</span>
-                  </div>
-                ) : null}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* 4. Pickup or delivery (only shown when picking up at main shop or ordering home delivery) */}
-          {shop && !shop.deliveryPoint && !editingCartId ? (
-            <Card>
-              <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-                {step(4, delivery.type === 'pickup' || deliveryCharge !== null)}
-                <div className="flex-1 min-w-0">
-                  <CardTitle>Pickup or delivery</CardTitle>
-                  <CardDescription>From {shop.name}</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <DeliveryChooser
-                  partnerId={shop.id}
-                  shop={shop.delivery}
-                  shopName={shop.name}
-                  weightKg={weightKg}
-                  value={delivery}
-                  speed={speed}
-                  onChange={(next, nextSpeed, charge) => {
-                    if (next.type !== delivery.type) setScheduledSlot(null);
-                    setDelivery(next);
-                    setSpeed(nextSpeed);
-                    setDeliveryCharge(next.type === 'pickup' ? 0 : charge);
-                  }}
-                />
-              </CardContent>
-            </Card>
-          ) : null}
-
-          {/* 5 (or 4 for pickup point): Apple-style Day & Time-Slot Scheduler */}
-          {shop && delivery.type === 'pickup' && !editingCartId ? (
-            <Card>
-              <CardHeader className="flex flex-row items-start gap-3 space-y-0">
-                {step(shop.deliveryPoint ? 4 : 5, Boolean(scheduledSlot))}
-                <div className="flex-1 min-w-0">
-                  <CardTitle>Schedule pickup</CardTitle>
-                  <CardDescription>
-                    {shop.deliveryPoint
-                      ? `Choose a date & time slot at ${shop.deliveryPoint}`
-                      : `Choose a date & time slot at ${shop.name}`}
-                  </CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <SchedulePicker
-                  partnerId={shop.id}
-                  target={shop.deliveryPoint ? 'pickup_point' : 'store'}
-                  pickupPoint={shop.deliveryPoint}
-                  locationLabel={shop.deliveryPoint || shop.name}
-                  value={scheduledSlot}
-                  onChange={setScheduledSlot}
-                />
-              </CardContent>
-            </Card>
-          ) : null}
+      {!editingCartId ? (
+        <div className="mt-8">
+          <StepProgress active={active} done={completed} canOpen={canOpen} onOpen={(id) => goTo(id)} />
         </div>
+      ) : null}
 
-        {/* Summary */}
-        <aside className="lg:sticky lg:top-24 lg:self-start">
-          <Card>
-            <CardHeader><CardTitle>Summary</CardTitle></CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              {files.length ? (
-                <ul className="space-y-2.5">
-                  {files.map((f) => {
-                    const { base, ext } = splitFileName(f.file.name);
-                    return (
-                      <li key={f.id} className="flex items-start gap-2.5 min-w-0">
-                        <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate font-medium text-foreground text-xs sm:text-sm" title={f.file.name}>
-                              {base}
-                            </span>
-                            {ext && (
-                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold uppercase text-muted-foreground">
-                                {ext}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-xs text-muted-foreground block truncate">
-                            {f.pages} {f.pages === 1 ? 'page' : 'pages'}{f.estimatedPages ? ' (est)' : ''} · {describeOptions(f)}
-                          </span>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-                  <FileText className="mx-auto size-5 mb-1 opacity-50" />
-                  No documents added yet.
-                </div>
-              )}
-
-              {!editingCartId ? (
-                <>
-                  <Separator />
-                  <dl className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="flex items-center gap-1.5 text-muted-foreground shrink-0"><Store className="size-4" aria-hidden />{shop?.deliveryPoint ? 'Pickup' : 'Shop'}</dt>
-                      <dd className="truncate text-right font-medium text-xs sm:text-sm">
-                        {shop ? (
-                          <span title={`${shop.deliveryPoint || shop.name}${shop.distance !== undefined ? ` (${shop.distance.toFixed(1)} km)` : ''}`}>
-                            {shop.deliveryPoint ? (
-                              <>
-                                <span className="font-semibold text-foreground">{shop.deliveryPoint}</span>
-                                <span className="text-[11px] text-muted-foreground block">via {shop.name}</span>
-                              </>
-                            ) : (
-                              shop.name
-                            )}
-                            {shop.distance !== undefined && (
-                              <span className="text-xs text-muted-foreground ml-1">({shop.distance.toFixed(1)} km)</span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted-foreground flex items-center gap-1 justify-end">
-                            <Loader2 className="size-3 animate-spin" /> Locating nearest…
-                          </span>
-                        )}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <dt className="text-muted-foreground">Printing</dt>
-                      <dd className="tabular-nums font-medium">
-                        {printingPrice !== null ? rupees(printingPrice) : files.length === 0 ? <span className="text-xs text-muted-foreground font-normal">Add document</span> : <span className="text-xs text-muted-foreground font-normal">Calculating…</span>}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <dt className="flex items-center gap-1.5 text-muted-foreground"><Truck className="size-4" aria-hidden />{delivery.type === 'delivery' ? 'Delivery' : 'Pickup'}</dt>
-                      <dd className="tabular-nums">{delivery.type === 'pickup' ? 'Free' : deliveryCharge === null ? 'Choose' : rupees(deliveryCharge)}</dd>
-                    </div>
-                    {delivery.type === 'pickup' && scheduledSlot ? (
-                      <div className="flex justify-between items-start gap-2">
-                        <dt className="flex items-center gap-1.5 text-muted-foreground shrink-0"><CalendarClock className="size-4" aria-hidden />Schedule</dt>
-                        <dd className="text-right text-xs font-medium text-foreground">
-                          <span>{new Date(`${scheduledSlot.date}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
-                          <span className="block text-[11px] text-muted-foreground">{scheduledSlot.label}</span>
-                        </dd>
+      <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-4">
+          {editingCartId ? (
+            <div className="space-y-4">{fileCards}</div>
+          ) : (
+            <>
+              {/* 1. Where to print */}
+              <StepSection
+                step={STEPS[0]}
+                status={statusOf('shop')}
+                summary={shopLine(shop)}
+                onEdit={() => goTo('shop')}
+                description="We picked the nearest shop for you. Change it from the list or the map, or scan the shop’s QR code."
+                persistent={
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-semibold">Choose another shop</h3>
+                    <ShopPicker
+                      files={files}
+                      autoSelect={shopFromLink === 'off'}
+                      value={shop}
+                      onChange={(choice, price) => {
+                        const changed = choice.id !== shop?.id || choice.shopId !== shop?.shopId || choice.deliveryPoint !== shop?.deliveryPoint;
+                        setShop(choice);
+                        setPrintingPrice(price);
+                        if (changed) {
+                          setScheduledSlot(null);
+                          if (choice.deliveryPoint) {
+                            setDelivery({ type: 'pickup' });
+                            setDeliveryCharge(0);
+                          } else {
+                            const delivers = Boolean(choice.delivery?.courier || choice.delivery?.self);
+                            if (!delivers) setDelivery((d) => ({ ...d, type: 'pickup' }));
+                            setDeliveryCharge(delivers && delivery.type === 'delivery' ? null : 0);
+                          }
+                        }
+                      }}
+                    />
+                  </div>
+                }
+                footer={
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Button variant="outline" onClick={() => setScanOpen(true)}><QrCode aria-hidden />Scan shop QR</Button>
+                    <div className="max-lg:hidden">{continueButton(continueFromShop, !shop)}</div>
+                  </div>
+                }
+              >
+                {shop ? (
+                  <div className="rounded-xl border border-primary/25 bg-primary/5 p-4" data-testid="selected-shop">
+                    <div className="flex items-start gap-3">
+                      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Store className="size-5" aria-hidden /></span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium uppercase tracking-wide text-primary">Printing at</p>
+                        <p className="truncate text-base font-semibold">{shopName}</p>
+                        {shop.address && !shop.deliveryPoint ? <p className="truncate text-sm text-muted-foreground">{shop.address}</p> : null}
+                        {shop.deliveryPoint ? <p className="text-sm text-muted-foreground">Free pickup point, delivered by {shop.name}</p> : null}
                       </div>
-                    ) : null}
-                    {sums && (!usingCod || shownFee > 0) ? (
-                      <div className="flex justify-between">
-                        <dt className="text-muted-foreground">{usingCod ? 'Cash handling fee' : 'Processing fee (3%)'}</dt>
-                        <dd className="tabular-nums">{rupees(shownFee)}</dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                  {delivery.type === 'pickup' && shop ? (
-                    <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
-                      <p className="text-xs font-medium text-foreground">Payment method</p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentMethod('online')}
-                          className={cn(
-                            'rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
-                            paymentMethod === 'online' ? 'border-primary bg-primary/10 font-medium text-foreground' : 'bg-background text-muted-foreground hover:bg-muted/50'
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <Lock className="size-3.5 text-primary" aria-hidden />
-                            <span>Razorpay</span>
-                          </div>
-                          <span className="mt-0.5 block text-[10px] text-muted-foreground">UPI · Cards · NetBanking</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!codInfo?.eligible}
-                          onClick={() => codInfo?.eligible && setPaymentMethod('cod')}
-                          className={cn(
-                            'rounded-md border px-2.5 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                            usingCod ? 'border-primary bg-primary/10 font-medium text-foreground' : 'bg-background text-muted-foreground hover:bg-muted/50'
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <Banknote className="size-3.5 text-primary" aria-hidden />
-                            <span>Cash on Pickup</span>
-                          </div>
-                          <span className="mt-0.5 block text-[10px] text-muted-foreground">
-                            {codInfo?.eligible ? (codInfo.cashFee > 0 ? `+${rupees(codInfo.cashFee)} cash fee` : 'Approved in chat') : 'Unavailable'}
-                          </span>
-                        </button>
-                      </div>
-                      {codInfo && !codInfo.eligible && codInfo.reason ? (
-                        <p className="text-[11px] text-muted-foreground">{codInfo.reason}</p>
-                      ) : usingCod ? (
-                        <p className="text-[11px] text-muted-foreground">
-                          Shop approves in chat before printing. Pay cash at the counter when collecting; the shop confirms it.
-                        </p>
+                      {shop.distance !== undefined ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                          <MapPin className="size-3" aria-hidden />
+                          {shop.distance.toFixed(1)} km
+                        </span>
                       ) : null}
                     </div>
-                  ) : null}
-                  <Separator />
-                  <div className="flex items-baseline justify-between">
-                    <span className="font-medium">Total</span>
-                    {shownTotal !== null ? (
-                      <span className="text-2xl font-semibold tabular-nums">{rupees(shownTotal)}</span>
-                    ) : (
-                      <span className="text-sm text-muted-foreground">
-                        {files.length ? (shop ? 'Calculating…' : 'Choose a shop') : 'Add document to calculate'}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="hidden space-y-2 lg:block">
-                    <Button size="lg" className="w-full" onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>
-                      {paying ? <Loader2 className="animate-spin" /> : <Lock />}{payLabel}
-                    </Button>
-                    {isAuthenticated && problem ? <p className="text-center text-xs text-muted-foreground">{problem}</p> : null}
-                    {files.length ? (
-                      <Button variant="outline" className="w-full" onClick={addAllToCart} disabled={addingToCart || paying}>
-                        {addingToCart ? <Loader2 className="animate-spin" /> : <ShoppingCart />}Save to cart for later
-                      </Button>
+                    {shopProducts === undefined ? (
+                      <Skeleton className="mt-3 h-4 w-3/4" />
+                    ) : priceLine ? (
+                      <p className="mt-3 border-t border-primary/15 pt-3 text-sm text-foreground/80" data-testid="shop-prices">{priceLine}</p>
                     ) : null}
                   </div>
-                </>
-              ) : (
-                <div className="space-y-2">
-                  <Button className="w-full" onClick={saveCartEdit} disabled={!files.length}>Save changes</Button>
-                  <Button variant="outline" className="w-full" asChild><Link href="/cart">Cancel</Link></Button>
-                </div>
-              )}
+                ) : (
+                  <div className="flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" aria-hidden />
+                    {shopFromLink === 'loading' ? 'Opening the shop…' : 'Finding the nearest shop…'}
+                  </div>
+                )}
+              </StepSection>
 
-              {isAnyUploading ? (
-                <div className="rounded-lg border bg-muted/40 p-2.5 text-xs text-muted-foreground flex items-center gap-2" role="status">
-                  <div className="size-2 rounded-full bg-primary animate-ping shrink-0" />
-                  <span className="truncate">Uploading documents in background…</span>
+              {/* 2. What to print */}
+              <StepSection
+                step={STEPS[1]}
+                status={statusOf('files')}
+                summary={filesLine(files)}
+                onEdit={canOpen('files') ? () => goTo('files') : undefined}
+                description="PDF, Word or photos. Each document gets its own print options in the next step."
+                footer={files.length ? <div className="flex justify-end max-lg:hidden">{continueButton(() => goTo('options'), false, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
+              >
+                <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
+                <div className="space-y-3">
+                  <p className="text-center text-xs font-semibold uppercase tracking-wider text-muted-foreground" aria-hidden>Or</p>
+                  <div className={cn('grid gap-3', showPhotoCard ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+                    <Link href={chatHref} className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <MessageSquare className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+                      <span className="min-w-0">
+                        <span className="block font-medium">Order in chat</span>
+                        <span className="block text-xs text-muted-foreground">Send files and instructions to the shop</span>
+                      </span>
+                    </Link>
+                    {showPhotoCard ? (
+                      <button
+                        type="button"
+                        onClick={() => openPhotoSheet(offeredPhotos?.[0], offeredPhotos?.length ? offeredPhotos : undefined)}
+                        className="group flex items-start gap-3 rounded-xl border bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <ImageUp className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+                        <span className="min-w-0">
+                          <span className="block font-medium">Photos & ID cards</span>
+                          <span className="block text-xs text-muted-foreground">Passport photos and ID copies, sized for you</span>
+                        </span>
+                      </button>
+                    ) : null}
+                    <Link href="/templates" className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <LayoutTemplate className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+                      <span className="min-w-0">
+                        <span className="block font-medium">Make from a template</span>
+                        <span className="block text-xs text-muted-foreground">Resumes, cover pages, forms</span>
+                      </span>
+                    </Link>
+                  </div>
                 </div>
-              ) : null}
+              </StepSection>
 
-              <p className="text-xs text-muted-foreground">
-                {usingCod
-                  ? 'Cash on Pickup: confirm your order in chat with the shop, then pay cash at the counter when you collect. The shop confirms your payment.'
-                  : 'The price is confirmed before you pay. Online payments are processed by Razorpay; the shop is paid when your order is printed.'}
-              </p>
-            </CardContent>
-          </Card>
-        </aside>
+              {/* 3. How to print */}
+              <StepSection
+                step={STEPS[2]}
+                status={statusOf('options')}
+                summary={optionsLine(files)}
+                onEdit={canOpen('options') ? () => goTo('options') : undefined}
+                description="A4, black & white, single-sided, 1 copy unless you change it."
+                footer={
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Button variant="link" className="h-auto p-0" onClick={() => goTo('files')}>+ Add more files</Button>
+                    <div className="max-lg:hidden">{continueButton(continueFromOptions, !stepState.filesOk || !files.length)}</div>
+                  </div>
+                }
+              >
+                <div className="space-y-4">{fileCards}</div>
+              </StepSection>
+
+              {/* 4. Pickup & pay */}
+              <StepSection
+                step={STEPS[3]}
+                status={statusOf('pickup')}
+                summary={pickupLine({ type: delivery.type, deliveryPoint: shop?.deliveryPoint, shopName: shop?.name, city: delivery.type === 'delivery' ? delivery.city : undefined, slot: scheduledSlot })}
+                onEdit={canOpen('pickup') ? () => goTo('pickup') : undefined}
+                description={shop ? `From ${shopName}` : undefined}
+              >
+                {shop ? (
+                  <>
+                    {shop.deliveryPoint ? (
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm">
+                        <span className="flex items-center gap-2">
+                          <Store className="size-4 shrink-0 text-primary" aria-hidden />
+                          <span>Free pickup at <strong>{shop.deliveryPoint}</strong> (delivered by {shop.name})</span>
+                        </span>
+                        <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">Free</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-semibold">Pickup or delivery</h3>
+                        <DeliveryChooser
+                          partnerId={shop.id}
+                          shop={shop.delivery}
+                          shopName={shop.name}
+                          weightKg={weightKg}
+                          value={delivery}
+                          speed={speed}
+                          onChange={(next, nextSpeed, charge) => {
+                            if (next.type !== delivery.type) setScheduledSlot(null);
+                            setDelivery(next);
+                            setSpeed(nextSpeed);
+                            setDeliveryCharge(next.type === 'pickup' ? 0 : charge);
+                          }}
+                        />
+                      </div>
+                    )}
+                    {delivery.type === 'pickup' ? (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-semibold">Pickup time</h3>
+                        <SchedulePicker
+                          partnerId={shop.id}
+                          target={shop.deliveryPoint ? 'pickup_point' : 'store'}
+                          pickupPoint={shop.deliveryPoint}
+                          locationLabel={shop.deliveryPoint || shop.name}
+                          value={scheduledSlot}
+                          onChange={setScheduledSlot}
+                        />
+                      </div>
+                    ) : null}
+                    <Separator />
+                    {paymentChoice}
+                    <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
+                      {breakdown}
+                      <Separator />
+                      <div className="flex items-baseline justify-between">
+                        <span className="font-medium">Total</span>
+                        {totalText ? <span className="text-2xl font-semibold tabular-nums" data-testid="order-total">{totalText}</span> : <span className="text-sm text-muted-foreground">Calculating…</span>}
+                      </div>
+                      <div className="space-y-2 max-lg:hidden">
+                        {payButton}
+                        {isAuthenticated && problem ? <p className="text-center text-xs text-muted-foreground">{problem}</p> : null}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {usingCod
+                          ? 'Cash on Pickup: confirm your order in chat with the shop, then pay cash at the counter when you collect. The shop confirms your payment.'
+                          : 'The price is confirmed before you pay. Online payments are processed by Razorpay; the shop is paid when your order is printed.'}
+                      </p>
+                    </div>
+                  </>
+                ) : null}
+              </StepSection>
+            </>
+          )}
+        </div>
+
+        {/* Summary: beside the steps on desktop; on phones only while editing a cart item */}
+        <aside className={cn('lg:sticky lg:top-24 lg:self-start', !editingCartId && 'max-lg:hidden')}>{summary}</aside>
       </div>
 
-      {/* Mobile pay bar */}
-      {!editingCartId && files.length ? (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 p-3 backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+      {/* Phone: the total and the current step's main button */}
+      {!editingCartId ? (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 p-3 backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }} data-testid="mobile-step-bar">
           <div className="mx-auto flex max-w-6xl items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-muted-foreground">{problem && isAuthenticated ? problem : 'Total'}</p>
-              <p className="text-lg font-semibold tabular-nums">{shownTotal !== null ? rupees(shownTotal) : <span className="text-sm font-normal text-muted-foreground">Choose a shop</span>}</p>
+              <p className="truncate text-xs text-muted-foreground">{mobileHint}</p>
+              <p className="text-lg font-semibold tabular-nums">{totalText ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
             </div>
-            <Button variant="outline" size="icon" onClick={addAllToCart} disabled={addingToCart || paying} aria-label="Save to cart for later"><ShoppingCart /></Button>
-            <Button onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>{paying ? <Loader2 className="animate-spin" /> : null}{payLabel}</Button>
+            {files.length && active === 'pickup' ? (
+              <Button variant="outline" size="icon" onClick={addAllToCart} disabled={addingToCart || paying} aria-label="Save to cart for later"><ShoppingCart /></Button>
+            ) : null}
+            {mobileAction}
           </div>
         </div>
       ) : null}
+
+      <ScanShopDialog
+        open={scanOpen}
+        onOpenChange={setScanOpen}
+        onCode={(code) => {
+          setScanOpen(false);
+          openShopCode(code);
+        }}
+      />
 
       <Dialog open={Boolean(priceChange)} onOpenChange={(o) => !o && setPriceChange(null)}>
         <DialogContent>

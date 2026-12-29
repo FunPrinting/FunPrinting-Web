@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, Eye, FileImage, FileText, Loader2, Minus, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { colorPagesOf, fileKind, fileProblem, formatSize, MAX_COPIES, parsePageRange, splitFileName, type OrderFile, type PrintOptions } from '@/lib/order/files';
+import { colorPagesOf, fileKind, fileProblem, formatSize, MAX_COPIES, parsePageRange, splitFileName, type OrderFile, type PageSize, type PrintOptions } from '@/lib/order/files';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -45,6 +45,7 @@ export function FileCard({
   index,
   bindingPrice,
   finishing,
+  paperSizes,
   onChange,
   onRemove,
   onRetryUpload,
@@ -54,6 +55,8 @@ export function FileCard({
   bindingPrice?: number;
   /** What the chosen shop offers; without it the old None / File folder / Binding choice shows. */
   finishing?: FinishingOptions;
+  /** Paper sizes the chosen shop prints (default: all). The file's current size is always kept. */
+  paperSizes?: PageSize[];
   onChange: (patch: Partial<PrintOptions>) => void;
   onRemove: () => void;
   onRetryUpload?: () => void;
@@ -152,7 +155,7 @@ export function FileCard({
       <div className="grid gap-4 border-t p-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <p className="text-sm font-medium" id={id('size')}>Paper</p>
-          <Segmented label="Paper size" value={file.pageSize} onChange={(pageSize) => onChange({ pageSize })} options={[{ value: 'A4', label: 'A4' }, { value: 'A3', label: 'A3' }, { value: 'Legal', label: 'Legal' }]} />
+          <Segmented label="Paper size" value={file.pageSize} onChange={(pageSize) => onChange({ pageSize })} options={(['A4', 'A3', 'Legal'] as const).filter((s) => !paperSizes || paperSizes.includes(s) || s === file.pageSize).map((s) => ({ value: s, label: s }))} />
         </div>
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Sides</p>

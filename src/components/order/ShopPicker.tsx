@@ -29,6 +29,8 @@ export interface ShopChoice {
   delivery?: ShopDeliverySummary;
   distance?: number;
   address?: string;
+  /** Rupees per colour A4 page, from the shop list (when known). */
+  colorRate?: number;
 }
 
 interface DeliveryPoint {
@@ -99,6 +101,10 @@ const sameLocation = (loc: PickupLocationItem, value?: ShopChoice) =>
     ? loc.deliveryPoint === value!.deliveryPoint
     : !value!.deliveryPoint && (!value!.shopId || !loc.shopId || loc.shopId === value!.shopId));
 
+const colorRateOf = (pricing: any): number | undefined => {
+  const v = pricing?.printing?.a4?.color?.singleSided ?? pricing?.perPageColor;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+};
 const toChoice = (loc: PickupLocationItem): ShopChoice => ({
   id: loc.partnerId,
   shopId: loc.shopId,
@@ -108,6 +114,7 @@ const toChoice = (loc: PickupLocationItem): ShopChoice => ({
   delivery: loc.delivery,
   distance: loc.distance,
   address: loc.address,
+  colorRate: colorRateOf(loc.pricing),
 });
 
 /**
@@ -289,6 +296,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           delivery: value.delivery ?? selectedLoc.delivery,
           distance: selectedLoc.distance,
           address: selectedLoc.address,
+          colorRate: colorRateOf(selectedLoc.pricing),
         },
         selectedLoc.calculatedPrice ?? null
       );
