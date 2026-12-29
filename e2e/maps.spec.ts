@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, CUSTOMER, pdfFile, SHOP, signIn } from './helpers';
+import { CUSTOMER, SHOP, signIn, stubOrderPage } from './helpers';
 
 /**
  * The order page's shop map (FpMap, MapLibre + OpenFreeMap). No real tiles are fetched: the style
@@ -13,12 +13,11 @@ const EMPTY_STYLE = { version: 8, name: 'e2e', sources: {}, layers: [{ id: 'bg',
 
 async function openShopMap(page: Page) {
   await signIn(page, CUSTOMER);
-  await api(page, '**/api/user/profile', { success: true, profile: { name: CUSTOMER.name, email: CUSTOMER.email, phone: '9876543210' } });
-  await api(page, '**/api/partners/nearby?**', { success: true, partners: [SHOP], pagination: { totalPages: 1 } });
-  await api(page, '**/api/delivery/options?**', { success: true, shop: { fee: 20, etaMinutes: 60, distanceKm: 2.1 }, courier: [] });
-  await api(page, '**/api/upload-file', { success: true, receipt: 'signed-receipt-1', pageCount: 3 });
+  await stubOrderPage(page);
+  // Step 1 ("Where to print") has the shop list and its map
   await page.goto('/order');
-  await page.locator('input[type=file]').setInputFiles(await pdfFile('notes.pdf', 3));
+  // Other shops are listed only after "Change shop"
+  await page.getByRole('button', { name: 'Change shop' }).click();
   await expect(page.getByRole('listitem').filter({ hasText: SHOP.businessName })).toBeVisible();
   await page.getByRole('tab', { name: 'Map' }).click();
   await expect(page.getByTestId('fp-map')).toBeVisible();
