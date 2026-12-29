@@ -190,3 +190,31 @@ export const reverseGeocodeRateLimit = new Ratelimit({
     prefix: 'ratelimit:geo-reverse',
     analytics: false,
 });
+
+/**
+ * Rate limiter for the app sign-in endpoints (POST /api/mobile/auth/google/{native,exchange},
+ * GET /api/mobile/auth/google/start, POST /api/mobile/auth/desktop-session), keyed per
+ * endpoint and IP. 30 per 10 minutes: sign-in is rare per phone, but many phones can share
+ * one mobile-carrier IP. Email codes use otpVerifyRateLimit (per IP and per email).
+ */
+export const appSignInRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(30, '10 m'),
+    prefix: 'ratelimit:app-signin',
+    analytics: false,
+});
+
+/**
+
+ * Rate limiter for the phone apps' update checks (GET /api/ota/manifest, /api/app/latest), per IP.
+ * 120 per minute: apps check on every launch and many phones share one carrier IP. Fails open:
+ * a Redis call slower than 1.5 s lets the request through (checkRateLimit also allows on errors).
+ */
+export const appUpdateRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(120, '60 s'),
+    prefix: 'ratelimit:app-update',
+    analytics: false,
+    timeout: 1500,
+    ephemeralCache: new Map(),
+});

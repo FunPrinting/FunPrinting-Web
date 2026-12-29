@@ -25,7 +25,7 @@ Rules for new code:
 
 | Guard | Who passes | Failure |
 |---|---|---|
-| `requireUser()` | Any signed-in NextAuth session | 401 |
+| `requireUser()` | Any signed-in NextAuth session, or a customer app bearer (`customer_access`, device not signed out) | 401 |
 | `requireAdmin()` | Session with `role: admin`, or email in `ADMIN_EMAILS` / `ADMIN_EMAIL` | 401 / 403 |
 | `canAccessOrder(user, order)` | Admin, or `order.customerInfo.email` matches the session | caller returns 404 |
 | `requirePartnerToken(req)` | `Authorization: Bearer`: device access token (`PARTNER_JWT_SECRET`, 15 min, has `did`) or legacy app token (`NEXTAUTH_SECRET`) | 401 |
@@ -87,10 +87,16 @@ Rules for new code:
 |---|---|---|---|---|
 | `/api/partner/device-auth/code` | POST | session (approved partner) | One-time sign-in code for an app (PKCE), see docs/PARTNER_AUTH.md | |
 | `/api/partner/device-auth/token` | POST | code + verifier, or refresh token | 15-min access token + rotating 30-day refresh token | |
-| `/api/customer/device-auth/code` | POST | session | Customer app one-time sign-in code (PKCE), see docs/CUSTOMER_AUTH.md | |
+| `/api/customer/device-auth/code` | POST | session | Customer app one-time sign-in code (PKCE), see docs/APP_SIGNIN.md | |
 | `/api/customer/device-auth/token` | POST | code + verifier | Customer app 15-min `customer_access` token + rotating 30-day refresh token | |
 | `/api/customer/device-auth/refresh` | POST | refresh token | Rotates the customer app refresh token | |
 | `/api/customer/device-auth/logout` | POST | customer bearer (or refresh token) | Revokes the customer app device | |
+| `/api/mobile/auth/verify-otp` | POST | email code (`purpose: 'app_signin'`) | App sign-in: customer or partner app session, see docs/APP_SIGNIN.md | |
+| `/api/mobile/auth/google/native` | POST | Google ID token (aud = `GOOGLE_CLIENT_ID`) | App sign-in with native Google | |
+| `/api/mobile/auth/google/start` | GET | public (allowlisted `redirect_uri`) | Browser Google sign-in for the apps; sets the `fp_app_signin` flow cookie, runs NextAuth Google via `/auth/app-signin` | |
+| `/api/mobile/auth/google/complete` | GET | flow cookie + NextAuth session | Redirects to the app with a 60 s single-use code | |
+| `/api/mobile/auth/google/exchange` | POST | one-time code + app + redirect URI | App session from the browser sign-in | |
+| `/api/mobile/auth/desktop-session` | POST | customer bearer from a `desktop` device | Sets the NextAuth website session cookie for the desktop app (one shot: signs the device out) | |
 | `/api/customer/me` | GET | session or customer bearer | `{ id, email, name, codBlocked }` | |
 | `/api/partner/devices` | GET, DELETE | partner | Signed-in apps (with `shopId`); sign one out | |
 | `/api/partner/devices/self` | GET, PATCH | partner app token (device) | The calling device; PATCH `{ shopId: string \| null }` picks the shop it prints for (active shop of the same partner) | |
@@ -117,7 +123,7 @@ The central Printer-API path (`printer-status`, `printer-queue/*`, `/api/printer
 | `/api/admin/errors/[id]` | GET, PATCH | admin | Detail with samples; resolve / ignore / reopen, note |
 
 ### Auth and users
-`/api/auth/[...nextauth]` (NextAuth), `register`, `verify-email`, `resend-verification`, `forgot-password`, `reset-password`, `setup-password`, `send-otp` / `verify-otp` (rate-limited by email and IP), `check-admin` (session only). `/api/user/*` all use the session.
+`/api/auth/[...nextauth]` (NextAuth), `register`, `verify-email`, `resend-verification`, `forgot-password`, `reset-password`, `setup-password`, `send-otp` (`purpose: 'app_signin'` for app sign-in codes) / `verify-otp` (rate-limited by email and IP), `check-admin` (session only). `/api/user/*` all use the session.
 
 ### Templates marketplace
 `/api/templates` (list for the browse page: cards only, no Word files or schemas), `create`, `my-templates`, `[id]` (Word file for owner/admin), `[id]/update-file`, `[id]/earnings`, `generate-fill-pdf` (sign-in; PDF in the background with `after()`), `generation-status/[jobId]` (owner only), `download-filled` (sign-in). See `docs/DOCUMENTS.md`.
@@ -131,7 +137,7 @@ The central Printer-API path (`printer-status`, `printer-queue/*`, `/api/printer
 |---|---|---|
 | Platform | `env`, `logger`, `mongodb`, `ratelimit`, `jobStore` (Upstash Redis) | |
 | Error tracking | `errorTracking/server` (capture, grouping, throttling), `errorTracking/scrub` (privacy, fingerprint), `errorTracking/consoleHook`, `errorTracking/client` | Installed from `src/instrumentation.ts`; browser side via `components/ErrorReporter` |
-| Auth | `auth` (NextAuth config), `authz`, `cronAuth`, `templateAuth`, `otp-store`, `password-reset-store`, `email-verification` | `otp-store` is in-memory: Phase 4 moves it to Redis |
+| Auth | `auth` (NextAuth config), `authz`, `accounts` (find-or-create per sign-in method, shared by the website and the apps), `cronAuth`, `templateAuth`, `otp-store` (email codes: peppered hashes in Redis, 10 min, 5 tries, single use), `authKv` (Upstash KV for short-lived sign-in secrets; in-memory outside production), `appSignIn/*` (app sign-in: Google ID token check, redirect allowlist, sessions, desktop web cookie), `password-reset-store`, `email-verification` | See docs/APP_SIGNIN.md |
 | Payments | `payments/quote` (the only price calculation), `payments/money` (paise, fee), `payments/checkout`, `payments/templateCheckout`, `payments/links`, `payments/fulfil` (settle + idempotent side effects), `payments/webhooks`, `payments/reconcile`, `payments/refunds` (refunds, Route transfer release), `payments/signatures`, `payments/razorpayApi`, `payments/client` (browser) | See `docs/PAYMENTS.md` |
 | Order page | `src/app/order/page.tsx` (state and payment), `src/components/order/*` (ServiceStep = step 1 service cards with ServiceGrid/ServiceCard shared with `/s/[code]` and chat, ScanShopDialog, FileCard, FileDropzone, ShopPicker, DeliveryChooser, Segmented), `src/lib/order/files.ts` (pure model and price estimate, tested), `src/lib/order/serviceStep.ts` (which cards to show, grouping, what a card presets; tested), `src/lib/order/client.ts` (page counts, uploads with progress), `src/lib/orderStatePersistence.ts` (draft across Google sign-in) | |
 | Uploads and delivery | `uploads/pageCount`, `uploads/receipt`, `delivery/rates` (courier quotes), `delivery/options` (what a shop offers, pickup registration, handover code), `delivery/courier` (booking), `partnerOrderView` (hides the handover code from shops) | |
