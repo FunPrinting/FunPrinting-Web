@@ -45,7 +45,7 @@ export async function findOrCreateGoogleUser(profile: {
       profilePicture: profile.image,
     };
     if (phoneNumber && !existingUser.phone) updateData.phone = phoneNumber;
-    const updated = await User.findByIdAndUpdate(existingUser._id, updateData, { new: true }).select(SELECT).lean<AccountUser | null>();
+    const updated = await User.findByIdAndUpdate(existingUser._id, updateData, { returnDocument: 'after' }).select(SELECT).lean<AccountUser | null>();
     logger.info({ userId: String(existingUser._id) }, 'google sign-in: existing user');
     return updated ?? (existingUser.toObject() as AccountUser);
   }
@@ -82,7 +82,7 @@ export async function findOrCreateEmailUser(rawEmail: string): Promise<AccountUs
       update.$unset = { password: '' };
       logger.warn({ userId: String(existing._id) }, 'email code sign-in verified an unverified account; its unproven password was removed');
     }
-    const updated = await User.findByIdAndUpdate(existing._id, update, { new: true }).select(SELECT).lean<AccountUser | null>();
+    const updated = await User.findByIdAndUpdate(existing._id, update, { returnDocument: 'after' }).select(SELECT).lean<AccountUser | null>();
     return updated ?? existing;
   }
   try {

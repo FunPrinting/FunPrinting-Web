@@ -190,3 +190,16 @@ export const reverseGeocodeRateLimit = new Ratelimit({
     prefix: 'ratelimit:geo-reverse',
     analytics: false,
 });
+
+/**
+ * Rate limiter for the app sign-in endpoints (POST /api/mobile/auth/google/{native,exchange},
+ * GET /api/mobile/auth/google/start, POST /api/mobile/auth/desktop-session), keyed per
+ * endpoint and IP. 30 per 10 minutes: sign-in is rare per phone, but many phones can share
+ * one mobile-carrier IP. Email codes use otpVerifyRateLimit (per IP and per email).
+ */
+export const appSignInRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(30, '10 m'),
+    prefix: 'ratelimit:app-signin',
+    analytics: false,
+});
