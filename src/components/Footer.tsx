@@ -10,6 +10,7 @@ const SERVICE = [
   { href: '/templates', label: 'Templates' },
   { href: '/my-orders', label: 'Track an order' },
   { href: '/partner', label: 'Become a partner' },
+  { href: '/download', label: 'Get the app' },
 ];
 
 const POLICIES = [

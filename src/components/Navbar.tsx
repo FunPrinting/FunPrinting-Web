@@ -55,6 +55,9 @@ const STORE_LINKS = [
   { href: '/contact', label: 'Contact' },
 ];
 
+const INSTALL_PILL =
+  'ml-1 inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary transition-all hover:bg-primary/10 hover:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer';
+
 function initials(user?: SessionUser) {
   const s = (user?.name || user?.email || '?').trim();
   const parts = s.split(/\s+/);
@@ -241,6 +244,12 @@ function UserMenu({
             <span>My templates</span>
           </Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild className="cursor-pointer">
+          <Link href="/download">
+            <Download className="size-4" />
+            <span>Get the app</span>
+          </Link>
+        </DropdownMenuItem>
 
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -310,17 +319,23 @@ export default function Navbar() {
             </Link>
           ))}
 
-          {/* Install Web App Option (Desktop) */}
-          {!isInstalled && (
-            <button
-              onClick={triggerInstall}
-              className="ml-1 inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary transition-all hover:bg-primary/10 hover:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
-              title="Install web app for fast access"
-            >
-              <Download className="size-3" />
-              <span>Install app</span>
-            </button>
-          )}
+          {/* Install app (Desktop): the browser's install prompt when it has one, else the downloads page */}
+          {!isInstalled &&
+            (canInstallNative ? (
+              <button
+                onClick={triggerInstall}
+                className={INSTALL_PILL}
+                title="Install web app for fast access"
+              >
+                <Download className="size-3" />
+                <span>Install app</span>
+              </button>
+            ) : (
+              <Link href="/download" className={INSTALL_PILL} title="Get the FunPrinting apps">
+                <Download className="size-3" />
+                <span>Install app</span>
+              </Link>
+            ))}
         </nav>
 
         {/* Right side controls */}
@@ -509,8 +524,21 @@ export default function Navbar() {
                       </Link>
                     ))}
 
-                  {/* Install Web App Option (Mobile) */}
-                  {!isInstalled && (
+                  <Link
+                    href="/download"
+                    onClick={() => setOpen(false)}
+                    aria-current={isActive('/download') ? 'page' : undefined}
+                    className={cn(
+                      'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
+                      isActive('/download') ? 'bg-accent text-accent-foreground' : 'text-foreground'
+                    )}
+                  >
+                    <Download className="size-4 text-muted-foreground" />
+                    <span>Get the app</span>
+                  </Link>
+
+                  {/* Install Web App Option (Mobile): only when the browser can install it right here */}
+                  {!isInstalled && canInstallNative && (
                     <button
                       onClick={() => {
                         setOpen(false);
