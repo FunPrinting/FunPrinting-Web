@@ -39,6 +39,10 @@ test.describe('order page map', () => {
     });
     await openShopMap(page);
     await expect(page.getByTestId('fp-map-canvas')).toHaveAttribute('data-ready', 'true');
+    // The map box must have a real size: MapLibre's CSS once collapsed it to 0 px tall
+    const size = await page.getByTestId('fp-map-canvas').boundingBox();
+    expect(size?.height ?? 0).toBeGreaterThan(100);
+    expect(size?.width ?? 0).toBeGreaterThan(100);
     expect(styles).toEqual(['https://tiles.openfreemap.org/styles/liberty']);
     await expect(page.getByTestId('fp-map-fallback')).toHaveCount(0);
     await expect(page.getByRole('button', { name: new RegExp(SHOP.businessName) })).toBeVisible();

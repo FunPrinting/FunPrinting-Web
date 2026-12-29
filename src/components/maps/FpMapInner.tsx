@@ -234,7 +234,9 @@ export default function FpMapInner({
       aria-label={ariaLabel}
       data-testid="fp-map-canvas"
       data-ready={ready ? 'true' : 'false'}
-      className="absolute inset-0"
+      // Explicit size: MapLibre adds .maplibregl-map { position: relative }, which overrides
+      // "absolute inset-0" and would leave the box 0 px tall (the map then draws nowhere)
+      className="absolute inset-0 h-full w-full"
     />
   );
 }
