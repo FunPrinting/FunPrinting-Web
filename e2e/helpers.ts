@@ -105,3 +105,49 @@ export const TEMPLATE = {
   createdAt: '2026-11-01T10:00:00.000Z',
   updatedAt: '2026-11-01T10:00:00.000Z',
 };
+
+/** One open pickup slot tomorrow, for SchedulePicker (/api/partners/<id>/slots). */
+export const SLOTS = {
+  success: true,
+  days: [
+    {
+      date: '2030-01-07',
+      weekdayShort: 'Mon',
+      dayNumber: '7',
+      monthShort: 'Jan',
+      isToday: false,
+      isTomorrow: true,
+      slots: [{ id: 'store-morning', label: '10:00 AM – 12:00 PM', startTime: '10:00', endTime: '12:00', target: 'store', maxOrders: null, bookedCount: 0, remaining: null, isFull: false }],
+    },
+  ],
+};
+
+/** The products of SHOP (/api/partners/<id>/catalog, /api/shops/<code>). */
+const copiesOption = [{ key: 'copies', label: 'Copies', type: 'number', min: 1, max: 100, default: 1 }];
+export const SHOP_PRODUCTS = [
+  { id: 'print_a4', label: 'A4 printing', description: 'Documents on A4 paper', unit: 'page', category: 'document', icon: 'FileText', fromPrice: 2, options: copiesOption },
+  { id: 'print_a3', label: 'A3 printing', description: 'Posters on A3 paper', unit: 'page', category: 'document', icon: 'Printer', fromPrice: 4, options: copiesOption },
+  { id: 'binding_spiral', label: 'Spiral binding', description: 'Plastic spiral', unit: 'book', category: 'finishing', icon: 'BookOpen', fromPrice: 30, options: [] },
+];
+
+/**
+ * The APIs /order calls besides the session: profile, shop list, shop catalogue, slots,
+ * delivery options, COD eligibility and the upload.
+ */
+export async function stubOrderPage(page: Page, { phone = '9876543210', partners = [SHOP] as unknown[], cod = false }: { phone?: string; partners?: unknown[]; cod?: boolean } = {}) {
+  await api(page, '**/api/user/profile', { success: true, profile: { name: CUSTOMER.name, email: CUSTOMER.email, phone } });
+  await api(page, '**/api/partners/nearby?**', { success: true, partners, pagination: { totalPages: 1 } });
+  await api(page, '**/api/partners/*/catalog', { success: true, products: SHOP_PRODUCTS });
+  await api(page, '**/api/partners/*/slots?**', SLOTS);
+  await api(page, '**/api/delivery/options?**', { success: true, shop: { fee: 20, etaMinutes: 60, distanceKm: 2.1 }, courier: [] });
+  await api(page, '**/api/cod/eligibility?**', cod ? { success: true, eligible: true, cashFee: 0 } : { success: true, eligible: false, reason: 'This shop does not take cash yet.', cashFee: 0 });
+  await api(page, '**/api/upload-presign', { supported: false });
+  const uploads = await api(page, '**/api/upload-file', { success: true, receipt: 'signed-receipt-1', pageCount: 3 });
+  return { uploads };
+}
+
+/** The visible one of several buttons with this name (the step's own on desktop, the bottom bar's on phones). */
+export const visibleButton = (page: Page, name: string | RegExp) => page.getByRole('button', { name }).locator('visible=true').first();
+
+/** A step section of /order by its id (shop, files, options, pickup). */
+export const step = (page: Page, id: 'shop' | 'files' | 'options' | 'pickup') => page.locator(`section[data-step="${id}"]`);

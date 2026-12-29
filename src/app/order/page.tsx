@@ -514,6 +514,20 @@ function OrderPageContent() {
     focusStep.current = true;
     setActive(clampStep(want, stepStateRef.current));
   }, [urlStep, editParam]);
+  // Browser back/forward between steps (also covered by useSearchParams; popstate makes it independent of the router)
+  useEffect(() => {
+    const onPop = () => {
+      if (new URLSearchParams(window.location.search).get('editCartItem')) return;
+      const want = parseStep(new URLSearchParams(window.location.search).get('step'));
+      if (!want || want === activeRef.current) return;
+      const next = clampStep(want, stepStateRef.current);
+      activeRef.current = next;
+      focusStep.current = true;
+      setActive(next);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   // A step that can no longer be open (the last document was removed, the QR shop failed) gives way
   const clamped = clampStep(active, stepState);
   useEffect(() => {

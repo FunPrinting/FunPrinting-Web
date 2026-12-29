@@ -1,14 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, CUSTOMER, PAYMENT_URL, pdfFile, SHOP, signIn, stubPaymentPage } from './helpers';
+import { api, PAYMENT_URL, pdfFile, SHOP, signIn, CUSTOMER, stubOrderPage, stubPaymentPage, visibleButton } from './helpers';
 
 test.use({ geolocation: { latitude: 29.2183, longitude: 79.513 }, permissions: ['geolocation'] });
 
-async function stubOrderApis(page: Page, { phone = '9876543210' }: { phone?: string } = {}) {
-  await api(page, '**/api/user/profile', { success: true, profile: { name: CUSTOMER.name, email: CUSTOMER.email, phone } });
-  await api(page, '**/api/partners/nearby?**', { success: true, partners: [SHOP], pagination: { totalPages: 1 } });
-  await api(page, '**/api/delivery/options?**', { success: true, shop: { fee: 20, etaMinutes: 60, distanceKm: 2.1 }, courier: [] });
-  const uploads = await api(page, '**/api/upload-file', { success: true, receipt: 'signed-receipt-1', pageCount: 3 });
-  return { uploads };
+const stubOrderApis = (page: Page, opts: { phone?: string } = {}) => stubOrderPage(page, opts);
+
+/** Steps 1–3: keep the nearest shop, add a PDF, keep the options; ends on "Pickup & pay". */
+async function toPickup(page: Page, name: string, pages: number) {
+  await expect(page.getByTestId('selected-shop')).toContainText(SHOP.businessName);
+  await visibleButton(page, 'Continue').click();
+  await page.locator('input[type=file]').setInputFiles(await pdfFile(name, pages));
+  await expect(page.getByRole('button', { name: `Remove ${name}` })).toBeVisible();
+  await visibleButton(page, 'Continue').click();
+  await expect(page.getByRole('heading', { name: /Pickup & pay/ })).toBeFocused();
 }
 
 /** The Pay button: the summary one on desktop, the sticky bar on mobile. */
@@ -25,13 +29,9 @@ test.describe('ordering prints', () => {
     await stubPaymentPage(page);
 
     await page.goto('/order');
-    await page.locator('input[type=file]').setInputFiles(await pdfFile('notes.pdf', 3));
-    await expect(page.getByText('notes.pdf').first()).toBeVisible();
-
-    // Shop list priced for this document: 3 pages × ₹2
-    const shop = page.getByRole('listitem').filter({ hasText: SHOP.businessName });
-    await expect(shop).toContainText('₹6');
-    await shop.getByRole('button', { name: 'Choose' }).click();
+    await toPickup(page, 'notes.pdf', 3);
+    // Priced for this document: 3 pages × ₹2 + 3%
+    await expect(page.getByTestId('order-total')).toHaveText('₹6.18');
 
     await expect(page.getByRole('radio', { name: /Pick up from the shop/ })).toHaveAttribute('aria-checked', 'true');
     await payButton(page).click();
@@ -51,8 +51,7 @@ test.describe('ordering prints', () => {
     await stubPaymentPage(page);
 
     await page.goto('/order');
-    await page.locator('input[type=file]').setInputFiles(await pdfFile('report.pdf', 3));
-    await page.getByRole('listitem').filter({ hasText: SHOP.businessName }).getByRole('button', { name: 'Choose' }).click();
+    await toPickup(page, 'report.pdf', 3);
 
     await page.getByRole('radio', { name: /Deliver to me/ }).click();
     await page.getByLabel('Recipient name').fill('Riya Sharma');
@@ -74,8 +73,7 @@ test.describe('ordering prints', () => {
     await signIn(page, null);
     await stubOrderApis(page);
     await page.goto('/order');
-    await page.locator('input[type=file]').setInputFiles(await pdfFile('notes.pdf', 2));
-    await page.getByRole('listitem').filter({ hasText: SHOP.businessName }).getByRole('button', { name: 'Choose' }).click();
+    await toPickup(page, 'notes.pdf', 2);
     await payButton(page).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
