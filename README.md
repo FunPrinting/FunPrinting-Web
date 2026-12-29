@@ -7,7 +7,7 @@
 
 **Fun Printing** is a production-grade, multi-service printing orchestration platform built for franchise-model campus printing. It connects customers, franchise partners (shopkeepers), and physical printers through a real-time event-driven architecture spanning **five independent services**, a **WebSocket relay**, and native partner applications for Windows and Android.
 
-**Live:** [funprinting.store](https://www.funprinting.store/)
+**Live:** [funprintingstore.vercel.app](https://funprintingstore.vercel.app/)
 
 ---
 
