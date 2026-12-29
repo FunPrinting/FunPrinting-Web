@@ -20,9 +20,20 @@ const PREFIX = 'mobile-releases:';
 /** How long Redis keeps a value for stale-on-error. */
 const KEEP_SECONDS = 7 * 24 * 3600;
 const MEMORY_MAX = 200;
+/** A slow Redis must not hold up update checks: give up and use the in-process copy. */
+const REDIS_TIMEOUT_MS = 1500;
 
 const memory = new Map<string, Entry<unknown>>();
 let redisClient: Redis | null | undefined;
+
+function bounded<T>(p: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('redis timeout')), REDIS_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
 
 function redis(): Redis | null {
   if (redisClient === undefined) {
@@ -38,7 +49,7 @@ async function read<T>(key: string): Promise<Entry<T> | null> {
   const r = redis();
   if (!r) return local ?? null;
   try {
-    const remote = await r.get<Entry<T>>(PREFIX + key);
+    const remote = await bounded(r.get<Entry<T>>(PREFIX + key));
     if (remote && typeof remote.at === 'number' && (!local || remote.at >= local.at)) return remote;
   } catch {
     // Redis down: the in-process copy is all we have
@@ -55,7 +66,7 @@ async function write<T>(key: string, entry: Entry<T>): Promise<void> {
   const r = redis();
   if (!r) return;
   try {
-    await r.set(PREFIX + key, entry, { ex: KEEP_SECONDS });
+    await bounded(r.set(PREFIX + key, entry, { ex: KEEP_SECONDS }));
   } catch {
     // best effort
   }
