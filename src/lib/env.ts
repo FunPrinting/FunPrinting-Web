@@ -31,6 +31,8 @@ const serverEnvSchema = z.object({
   MONGODB_URI: z.string().trim().min(1, 'is required'),
   NEXTAUTH_SECRET: z.string().trim().min(16, 'must be at least 16 characters'),
   NEXTAUTH_URL: optionalUrl,
+  // Web OAuth client: NextAuth Google sign-in, and the audience of Google ID tokens from the
+  // apps' native sign-in (the apps' EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID must be this value)
   GOOGLE_CLIENT_ID: optionalString,
   GOOGLE_CLIENT_SECRET: optionalString,
 
@@ -45,6 +47,8 @@ const serverEnvSchema = z.object({
   // different from PARTNER_JWT_SECRET and NEXTAUTH_SECRET
   CUSTOMER_JWT_SECRET: optionalString.pipe(z.string().min(32, 'must be at least 32 characters').optional()),
 
+  // Key for the HMAC of stored email sign-in codes (src/lib/otp-store.ts); required in production
+  OTP_PEPPER: optionalString.pipe(z.string().min(32, 'must be at least 32 characters').optional()),
   // Payments
   RAZORPAY_KEY_ID: z.string().trim().min(1, 'is required'),
   RAZORPAY_KEY_SECRET: z.string().trim().min(1, 'is required'),
@@ -83,6 +87,9 @@ const serverEnvSchema = z.object({
   const customer = env.CUSTOMER_JWT_SECRET;
   if (customer && (customer === env.PARTNER_JWT_SECRET || customer === env.NEXTAUTH_SECRET)) {
     ctx.addIssue({ code: 'custom', path: ['CUSTOMER_JWT_SECRET'], message: 'must differ from PARTNER_JWT_SECRET and NEXTAUTH_SECRET' });
+  }
+  if (env.NODE_ENV === 'production' && !env.OTP_PEPPER) {
+    ctx.addIssue({ code: 'custom', path: ['OTP_PEPPER'], message: 'is required in production' });
   }
 });
 

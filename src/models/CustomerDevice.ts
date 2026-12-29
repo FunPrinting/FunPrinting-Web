@@ -7,7 +7,8 @@ import mongoose, { Schema } from 'mongoose';
  * rotates on every use. The previous hash is kept; presenting it again after the grace
  * window means the token was copied, so the device is revoked.
  */
-export type CustomerPlatform = 'ios' | 'android' | 'other';
+/** 'desktop': the customer desktop app (website in an Electron window, docs/APP_SIGNIN.md). */
+export type CustomerPlatform = 'ios' | 'android' | 'desktop' | 'other';
 
 export interface ICustomerDevice {
   _id: mongoose.Types.ObjectId;
@@ -37,7 +38,7 @@ const deviceSchema = new Schema<ICustomerDevice>(
     deviceId: { type: String, required: true, unique: true },
     userId: { type: String, required: true },
     name: { type: String, required: true, maxlength: 100 },
-    platform: { type: String, enum: ['ios', 'android', 'other'], default: 'other' },
+    platform: { type: String, enum: ['ios', 'android', 'desktop', 'other'], default: 'other' },
     appVersion: { type: String, maxlength: 40 },
     refreshTokenHash: { type: String, required: true },
     previousRefreshTokenHash: String,

@@ -4,6 +4,7 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import connectDB from './mongodb';
 import User from '@/models/User';
+import { findOrCreateGoogleUser } from '@/lib/accounts';
 
 function hostMatchesCookieDomain(host: string | null | undefined, cookieDomain: string): boolean {
   if (!host) return true;
@@ -155,57 +156,20 @@ export function getAuthOptions(host?: string | null): NextAuthOptions {
     async signIn({ user, account }) {
       if (account?.provider === 'google') {
         try {
-          await connectDB();
-          
-          // Note: Phone number access requires Google app verification
-          // For now, we'll skip phone number fetching to avoid OAuth issues
-          const phoneNumber = null;
-          
-          // Check if user exists
-          const existingUser = await User.findOne({ 
-            $or: [
-              { email: user.email },
-              { providerId: account.providerAccountId }
-            ]
+          // Same find-or-create as the apps' Google sign-in (src/lib/accounts.ts)
+          if (!user.email) return false;
+          await findOrCreateGoogleUser({
+            email: user.email,
+            name: user.name,
+            image: user.image,
+            providerAccountId: account.providerAccountId,
           });
-
-          if (existingUser) {
-            // Update last login and profile picture
-            const updateData: any = { 
-              lastLogin: new Date(),
-              profilePicture: user.image 
-            };
-            
-            if (phoneNumber && !existingUser.phone) {
-              updateData.phone = phoneNumber;
-            }
-            
-            await User.findByIdAndUpdate(existingUser._id, updateData);
-            console.log(`✅ User login successful: ${existingUser._id}`);
-            return true;
-          }
-
-          // Create new user (regular user by default)
-          const newUser = await User.create({
-            name: user.name || '',
-            email: user.email || '',
-            phone: phoneNumber || '',
-            provider: 'google',
-            providerId: account.providerAccountId,
-            emailVerified: true,
-            profilePicture: user.image,
-            lastLogin: new Date(),
-            role: 'customer', // Regular customer by default
-          });
-
-          console.log(`✅ New user created: ${newUser._id}`);
           return true;
         } catch (error) {
           console.error('Google sign-in error:', error);
           return false;
         }
       }
-      
       return true;
     },
     async jwt({ token, user }) {

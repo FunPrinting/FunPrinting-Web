@@ -77,7 +77,7 @@ function safeEqual(a: string, b: string): boolean {
 
 export function normalisePlatform(p: unknown): CustomerPlatform {
   const v = typeof p === 'string' ? p.trim().toLowerCase() : '';
-  return v === 'ios' || v === 'android' ? v : 'other';
+  return v === 'ios' || v === 'android' || v === 'desktop' ? v : 'other';
 }
 
 /** Step 2: called by the signed-in browser. Returns the raw one-time code. */
@@ -169,16 +169,43 @@ export async function exchangeCustomerCode(opts: {
   if (!safeEqual(record.challenge, challengeFor(opts.verifier))) {
     throw new CustomerAuthError('Sign-in verification failed. Please sign in again.', 400, 'invalid_grant');
   }
-  const user = await loadUser(record.userId);
-  if (!user) throw new CustomerAuthError('This account no longer exists. Please sign in again.', 400, 'invalid_grant');
+  return issueCustomerSession({
+    userId: record.userId,
+    deviceName: opts.deviceName || record.deviceName,
+    platform: opts.platform || record.platform,
+    appVersion: opts.appVersion,
+    ip: opts.ip,
+    invalidUserStatus: 400,
+  });
+}
+
+/**
+ * Registers a new signed-in app installation (CustomerDevice) for this user and returns its
+ * tokens. Used by the PKCE exchange above and by the app sign-in endpoints
+ * (email code, Google; src/lib/appSignIn).
+ */
+export async function issueCustomerSession(opts: {
+  userId: string;
+  deviceName?: string;
+  platform?: string;
+  appVersion?: string;
+  ip?: string;
+  /** Status for "this account no longer exists" (default 401). */
+  invalidUserStatus?: number;
+}): Promise<CustomerTokenPair> {
+  customerJwtSecret();
+  await connectDB();
+  const user = await loadUser(opts.userId);
+  if (!user) throw new CustomerAuthError('This account no longer exists. Please sign in again.', opts.invalidUserStatus ?? 401, 'invalid_grant');
 
   const refreshToken = randomToken();
   const now = new Date();
+  const platform = normalisePlatform(opts.platform);
   const device = await CustomerDevice.create({
     deviceId: `cdev_${randomToken(12)}`,
     userId: String(user._id),
-    name: (opts.deviceName || record.deviceName || 'FunPrinting app').slice(0, 100),
-    platform: normalisePlatform(opts.platform || record.platform),
+    name: (opts.deviceName || (platform === 'desktop' ? 'FunPrinting desktop' : 'FunPrinting app')).slice(0, 100),
+    platform,
     appVersion: opts.appVersion?.slice(0, 40),
     refreshTokenHash: sha256(refreshToken),
     refreshExpiresAt: new Date(now.getTime() + REFRESH_TTL_MS),
