@@ -46,10 +46,10 @@ type SessionUser = {
 };
 
 const STORE_LINKS = [
-  { href: '/order', label: 'Order prints' },
-  { href: '/chat', label: 'Chat' },
+  { href: '/order', label: 'Order' },
   { href: '/templates', label: 'Templates' },
   { href: '/my-orders', label: 'My orders' },
+  { href: '/messages', label: 'Messages', requireAuth: true },
   { href: '/my-templates', label: 'My templates', requireAuth: true },
   { href: '/partner', label: 'Partner program' },
   { href: '/contact', label: 'Contact' },
@@ -508,7 +508,7 @@ export default function Navbar() {
                     Store
                   </div>
                   {links
-                    .filter((l) => l.href !== '/my-orders' && l.href !== '/my-templates')
+                    .filter((l) => l.href !== '/my-orders' && l.href !== '/my-templates' && l.href !== '/messages')
                     .map((l) => (
                       <Link
                         key={l.href}
