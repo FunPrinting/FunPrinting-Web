@@ -30,6 +30,12 @@ export async function GET() {
       priority: 0.8,
     },
     {
+      url: `${cleanBaseUrl}/download`,
+      lastModified: new Date(),
+      changeFrequency: 'weekly' as const,
+      priority: 0.7,
+    },
+    {
       url: `${cleanBaseUrl}/contact`,
       lastModified: new Date(),
       changeFrequency: 'monthly' as const,

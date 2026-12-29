@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { Bike, CircleDollarSign, ClipboardCheck, Download, Laptop, Printer, Smartphone, Store } from 'lucide-react';
-import { PARTNER_APP_RELEASES } from '@/lib/partnerApps';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
@@ -67,14 +66,13 @@ export default function PartnerPage() {
       <section id="download" className="mx-auto max-w-4xl scroll-mt-24 px-4 py-16 text-center sm:px-6" aria-labelledby="apps">
         <h2 id="apps" className="text-2xl font-semibold">Get the partner apps</h2>
         <p className="mt-2 text-muted-foreground">Install an app, then sign in with your shop account. You can use the apps once your shop is approved.</p>
-        <div className="mt-8 grid gap-4 sm:grid-cols-3">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2">
           {[
-            { icon: Laptop, name: 'Windows', href: PARTNER_APP_RELEASES.windows },
-            { icon: Laptop, name: 'macOS', href: PARTNER_APP_RELEASES.mac },
-            { icon: Smartphone, name: 'Android', href: PARTNER_APP_RELEASES.android },
+            { icon: Laptop, name: 'FunPrinting Partner for PC', text: 'Print station for Windows and Mac' },
+            { icon: Smartphone, name: 'FunPrinting Partner for Android', text: 'Orders and Wi-Fi printing on your phone' },
           ].map((a) => (
-            <Button key={a.name} variant="outline" size="lg" className="h-auto flex-col gap-2 py-5" asChild>
-              <a href={a.href}><a.icon className="size-6" aria-hidden />{a.name}<span className="text-xs font-normal text-muted-foreground">Download</span></a>
+            <Button key={a.name} variant="outline" size="lg" className="h-auto flex-col gap-2 py-5 whitespace-normal" asChild>
+              <Link href="/download?for=shop"><a.icon className="size-6" aria-hidden />{a.name}<span className="text-xs font-normal text-muted-foreground">{a.text}</span></Link>
             </Button>
           ))}
         </div>
