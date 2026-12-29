@@ -102,14 +102,40 @@ export async function exchangeCode(opts: { code: string; verifier: string; devic
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
     throw new DeviceAuthError('Sign-in verification failed. Please sign in again.', 400, 'invalid_grant');
   }
-  await activePartner(record.partnerId);
+  return issuePartnerSession({
+    partnerId: record.partnerId,
+    userId: record.userId,
+    deviceName: opts.deviceName,
+    platform: opts.platform,
+    appVersion: opts.appVersion,
+    ip: opts.ip,
+  });
+}
+
+/**
+ * Registers a new signed-in partner app installation (PartnerDevice) and returns its tokens.
+ * The partner must be active. Used by the PKCE exchange above and by the app sign-in
+ * endpoints (email code, Google; src/lib/appSignIn), so refresh, revocation, the socket
+ * disconnect and the app version floor work the same for every sign-in method.
+ */
+export async function issuePartnerSession(opts: {
+  partnerId: string;
+  userId: string;
+  deviceName?: string;
+  platform: IPartnerDevice['platform'];
+  appVersion?: string;
+  ip?: string;
+}): Promise<TokenPair> {
+  partnerJwtSecret();
+  await connectDB();
+  await activePartner(opts.partnerId);
 
   const refreshToken = randomToken();
   const now = new Date();
   const device = await PartnerDevice.create({
     deviceId: `dev_${randomToken(12)}`,
-    partnerId: record.partnerId,
-    userId: record.userId,
+    partnerId: opts.partnerId,
+    userId: opts.userId,
     name: (opts.deviceName || 'Partner device').slice(0, 100),
     platform: opts.platform,
     appVersion: opts.appVersion?.slice(0, 40),
