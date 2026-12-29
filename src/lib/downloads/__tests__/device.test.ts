@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { detectDevice } from '../device';
+import type { DownloadFile } from '../catalog';
+import { detectDevice, recommendFile } from '../device';
 
 const UA = {
   androidChrome: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
@@ -52,5 +53,43 @@ describe('detectDevice', () => {
     expect(detectDevice({ userAgent: UA.chromebook }).os).toBeNull();
     expect(detectDevice({ userAgent: UA.bot }).os).toBeNull();
     expect(detectDevice({ userAgent: '' })).toEqual({ os: null, arch: null });
+  });
+});
+
+describe('recommendFile', () => {
+  const file = (os: DownloadFile['os'], arch: DownloadFile['arch'], ext: DownloadFile['ext']): DownloadFile => ({
+    name: `FunPrinting-Setup${arch ? `-${arch}` : ''}.${ext}`,
+    url: 'https://github.com/FunPrinting/funprinting-desktop/releases/download/v1/x',
+    sizeBytes: 1,
+    os,
+    arch,
+    ext,
+    version: 'v1',
+    publishedAt: null,
+  });
+  const split = [file('windows', 'x64', 'exe'), file('windows', 'arm64', 'exe'), file('macos', 'arm64', 'dmg'), file('macos', 'arm64', 'zip'), file('macos', 'x64', 'dmg'), file('linux', 'x64', 'AppImage')];
+
+  it('picks the build for the detected CPU, .dmg before .zip', () => {
+    expect(recommendFile(split, { os: 'macos', arch: 'arm64' })?.name).toBe('FunPrinting-Setup-arm64.dmg');
+    expect(recommendFile(split, { os: 'macos', arch: 'x64' })?.name).toBe('FunPrinting-Setup-x64.dmg');
+    expect(recommendFile(split, { os: 'windows', arch: 'arm64' })?.name).toBe('FunPrinting-Setup-arm64.exe');
+  });
+
+  it('does not guess a Mac chip, but assumes x64 for an unknown PC', () => {
+    expect(recommendFile(split, { os: 'macos', arch: null })).toBeNull();
+    expect(recommendFile(split, { os: 'windows', arch: null })?.name).toBe('FunPrinting-Setup-x64.exe');
+    expect(recommendFile([file('macos', 'arm64', 'dmg')], { os: 'macos', arch: null })?.name).toBe('FunPrinting-Setup-arm64.dmg');
+  });
+
+  it('uses a build without architecture for any CPU', () => {
+    const partner = [file('windows', null, 'exe'), file('macos', null, 'dmg')];
+    expect(recommendFile(partner, { os: 'macos', arch: 'arm64' })?.name).toBe('FunPrinting-Setup.dmg');
+    expect(recommendFile(partner, { os: 'windows', arch: null })?.name).toBe('FunPrinting-Setup.exe');
+  });
+
+  it('suggests nothing for other platforms or an unknown device', () => {
+    expect(recommendFile(split, { os: 'android', arch: null })).toBeNull();
+    expect(recommendFile(split, { os: null, arch: null })).toBeNull();
+    expect(recommendFile([file('linux', 'arm64', 'AppImage')], { os: 'linux', arch: 'x64' })).toBeNull();
   });
 });

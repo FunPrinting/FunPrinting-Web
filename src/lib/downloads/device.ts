@@ -1,4 +1,4 @@
-import type { Arch, Os } from './catalog';
+import type { Arch, DownloadFile, Os } from './catalog';
 
 /**
  * Which device the visitor is on, from what the browser tells us. Pure, so it is unit tested;
@@ -63,6 +63,22 @@ function detectArch(os: Os, ua: string, s: DeviceSignals): Arch | null {
   if (/aarch64|arm64/.test(ua)) return 'arm64';
   if (/x86_64|x64|win64|wow64|amd64/.test(ua)) return 'x64';
   return null;
+}
+
+/**
+ * The one file to suggest for this device, or null when we can't be sure (e.g. a Mac whose chip
+ * we couldn't tell, with separate Apple Silicon and Intel builds). `files` must be in catalog order.
+ */
+export function recommendFile(files: readonly DownloadFile[], device: Device): DownloadFile | null {
+  if (!device.os) return null;
+  const mine = files.filter((f) => f.os === device.os);
+  if (!mine.length) return null;
+  const any = mine.find((f) => f.arch === null || f.arch === 'universal');
+  if (device.arch) return mine.find((f) => f.arch === device.arch) ?? any ?? null;
+  if (any) return any;
+  // Unknown CPU: Windows and Linux PCs are almost all x64; Macs are an even split, so don't guess
+  if (device.os === 'macos') return new Set(mine.map((f) => f.arch)).size === 1 ? mine[0] : null;
+  return mine.find((f) => f.arch === 'x64') ?? null;
 }
 
 /** Reads the signals in the browser. Every source is optional; failures just mean less detail. */

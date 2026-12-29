@@ -16,6 +16,47 @@ import {
   Bell,
 } from 'lucide-react';
 
+/** The three Safari "Add to Home Screen" steps (also shown on /download). */
+export function IosInstallSteps() {
+  return (
+    <div className="space-y-2.5 text-xs text-foreground/90">
+      <div className="flex items-start gap-3 p-3 rounded-2xl bg-muted/40 border border-border/70">
+        <div className="w-7 h-7 rounded-xl bg-primary/10 text-primary font-black text-xs flex items-center justify-center shrink-0">
+          1
+        </div>
+        <div className="leading-snug pt-0.5">
+          Open <strong className="text-foreground">Safari</strong> and tap the{' '}
+          <strong className="text-primary inline-flex items-center gap-1 font-bold">
+            <Share2 className="w-3.5 h-3.5 inline" /> Share
+          </strong>{' '}
+          icon in the bottom navigation bar.
+        </div>
+      </div>
+
+      <div className="flex items-start gap-3 p-3 rounded-2xl bg-muted/40 border border-border/70">
+        <div className="w-7 h-7 rounded-xl bg-primary/10 text-primary font-black text-xs flex items-center justify-center shrink-0">
+          2
+        </div>
+        <div className="leading-snug pt-0.5">
+          Scroll down in the action sheet and tap{' '}
+          <strong className="text-foreground inline-flex items-center gap-1 font-semibold">
+            <PlusSquare className="w-3.5 h-3.5 text-primary inline" /> Add to Home Screen
+          </strong>.
+        </div>
+      </div>
+
+      <div className="flex items-start gap-3 p-3 rounded-2xl bg-muted/40 border border-border/70">
+        <div className="w-7 h-7 rounded-xl bg-primary/10 text-primary font-black text-xs flex items-center justify-center shrink-0">
+          3
+        </div>
+        <div className="leading-snug pt-0.5">
+          Tap <strong className="text-primary font-black">Add</strong> in the top right corner. The Fun Printing icon will appear on your home screen!
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface InstallAppModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -190,41 +231,7 @@ export function InstallAppModal({
                 Install on iPhone or iPad (Safari):
               </div>
 
-              <div className="space-y-2.5 text-xs text-foreground/90">
-                <div className="flex items-start gap-3 p-3 rounded-2xl bg-muted/40 border border-border/70">
-                  <div className="w-7 h-7 rounded-xl bg-primary/10 text-primary font-black text-xs flex items-center justify-center shrink-0">
-                    1
-                  </div>
-                  <div className="leading-snug pt-0.5">
-                    Open <strong className="text-foreground">Safari</strong> and tap the{' '}
-                    <strong className="text-primary inline-flex items-center gap-1 font-bold">
-                      <Share2 className="w-3.5 h-3.5 inline" /> Share
-                    </strong>{' '}
-                    icon in the bottom navigation bar.
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 p-3 rounded-2xl bg-muted/40 border border-border/70">
-                  <div className="w-7 h-7 rounded-xl bg-primary/10 text-primary font-black text-xs flex items-center justify-center shrink-0">
-                    2
-                  </div>
-                  <div className="leading-snug pt-0.5">
-                    Scroll down in the action sheet and tap{' '}
-                    <strong className="text-foreground inline-flex items-center gap-1 font-semibold">
-                      <PlusSquare className="w-3.5 h-3.5 text-primary inline" /> Add to Home Screen
-                    </strong>.
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 p-3 rounded-2xl bg-muted/40 border border-border/70">
-                  <div className="w-7 h-7 rounded-xl bg-primary/10 text-primary font-black text-xs flex items-center justify-center shrink-0">
-                    3
-                  </div>
-                  <div className="leading-snug pt-0.5">
-                    Tap <strong className="text-primary font-black">Add</strong> in the top right corner. The Fun Printing icon will appear on your home screen!
-                  </div>
-                </div>
-              </div>
+              <IosInstallSteps />
             </div>
           )}
 
