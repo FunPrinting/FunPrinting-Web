@@ -137,7 +137,7 @@ describe('pickFiles', () => {
       'FunPrinting-Setup-x64.dmg',
       'FunPrinting-Setup-x64.zip',
     ]);
-    expect(fileLabel(files[1])).toBe('Download for Apple Silicon (M1 or newer) (.dmg)');
+    expect(fileLabel(files[1])).toBe('Download for Apple Silicon (.dmg)');
   });
 });
 
