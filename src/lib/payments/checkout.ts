@@ -21,11 +21,13 @@ import type { IShop } from '@/models/Shop';
 import type { PartnerForFirstShop } from '@/lib/shops/firstShop';
 import { assertChargeable, paiseToRupees, rupeesToPaise, withProcessingFee } from '@/lib/payments/money';
 import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/lib/payments/links';
+import { isRouteEnabled } from '@/lib/payments/config';
+import { hasPayoutDestination } from '@/lib/payouts/service';
 import type { SessionUser } from '@/lib/authz';
 
 /** Errors shown to the customer as-is (400). */
 export class CheckoutError extends Error {
-  constructor(message: string, public readonly status = 400) {
+  constructor(message: string, public readonly status = 400, public readonly code?: string) {
     super(message);
     this.name = 'CheckoutError';
   }
@@ -270,6 +272,11 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
   }
 
   const isCod = input.paymentMethod === 'cod';
+  // Prepaid orders need somewhere to send the shop's Route split (docs/PAYOUTS.md).
+  // With Route off the platform keeps the whole payment, so there is nothing to check.
+  if (!isCod && isRouteEnabled() && !hasPayoutDestination(partner)) {
+    throw new CheckoutError('This shop can’t take online payments yet. Choose Cash on Pickup or another shop.', 409, 'payout_required');
+  }
   let cashFeeRupees = 0;
   let totals = withProcessingFee(quote.subtotal);
   if (isCod) {

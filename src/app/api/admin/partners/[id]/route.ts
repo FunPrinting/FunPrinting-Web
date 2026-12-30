@@ -16,7 +16,8 @@ import Partner from '@/models/Partner';
 const bodySchema = z
   .object({
     isActive: z.boolean().optional(),
-    // Razorpay Route linked account id, e.g. acc_XXXXXXXXXXXXXX
+    // Advanced manual override of the Razorpay Route linked account id (acc_XXXXXXXXXXXXXX).
+    // Normally set by the server from the partner's payout account (docs/PAYOUTS.md).
     razorpayAccountId: z
       .string()
       .trim()
@@ -57,7 +58,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       update.razorpayAccountId = parsed.data.razorpayAccountId ?? undefined;
     }
 
-    const partner = await Partner.findByIdAndUpdate(id, { $set: update }, { returnDocument: 'after' });
+    // Approval or deactivation ends "waiting for approval" (pendingApproval lets a new shop
+    // sign in to finish setup; a deactivated shop must not)
+    const unset = parsed.data.isActive !== undefined ? { $unset: { pendingApproval: '' } } : {};
+    const partner = await Partner.findByIdAndUpdate(id, { $set: update, ...unset }, { returnDocument: 'after' });
     if (!partner) {
       return NextResponse.json({ success: false, error: 'Partner not found' }, { status: 404 });
     }

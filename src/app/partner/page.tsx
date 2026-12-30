@@ -7,7 +7,7 @@ const STEPS = [
   { icon: ClipboardCheck, title: 'Apply', text: 'Sign in and add your shop: name, address and location. We review every shop before it goes live.' },
   { icon: Store, title: 'Set up your shop', text: 'Set your prices for B&W, colour and binding. Choose whether you accept each order by hand or automatically, and whether you offer delivery.' },
   { icon: Printer, title: 'Print orders', text: 'Paid orders arrive in the desktop or phone app and print on your printer. Mark them ready when they are done.' },
-  { icon: CircleDollarSign, title: 'Get paid', text: 'Your share goes to your linked Razorpay account after each order is printed.' },
+  { icon: CircleDollarSign, title: 'Get paid', text: 'Add a UPI ID or bank account in your dashboard. Your share is paid there after each order is printed. No Razorpay account needed.' },
 ];
 
 const FAQ = [
