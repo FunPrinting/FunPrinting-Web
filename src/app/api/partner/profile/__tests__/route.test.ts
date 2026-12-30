@@ -121,3 +121,39 @@ describe('POST /api/partner/profile: prices and services', () => {
     expect(saved.pricing.photo.passportSheet).toBe(70);
   });
 });
+
+describe('POST /api/partner/profile: payouts', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const use = (over: Record<string, unknown>) => {
+    const current = shop(over);
+    mocks.resolvePartnerRequest.mockResolvedValue({ partner: current.doc, userId: 'u_partner' });
+    return current;
+  };
+
+  it('going online needs a payout account: 409 payout_required', async () => {
+    const { save } = use({ isOnline: false });
+    const res = await post({ isOnline: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'payout_required' });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an active payout', { payout: { method: 'upi', display: 'ab••••@okaxis', beneficiaryName: 'A B', status: 'active', updatedAt: new Date() } }],
+    ['a pending payout', { payout: { method: 'bank_account', display: 'HDFC0001234 •••• 6789', beneficiaryName: 'A B', status: 'pending', updatedAt: new Date() } }],
+    ['Cash on Pickup on', { cod: { enabled: true, allowAtPickupPoints: false, maxOrderAmount: 200, cashFee: 0 } }],
+    ['already online (left alone)', { isOnline: true }],
+  ])('goes online with %s', async (_label, over) => {
+    const { doc, save } = use({ isOnline: false, ...over });
+    const res = await post({ isOnline: true });
+    expect(res.status).toBe(200);
+    expect(doc.isOnline).toBe(true);
+    expect(save).toHaveBeenCalled();
+  });
+
+  it('ignores razorpayAccountId from the partner', async () => {
+    const { doc } = use({ isActive: false });
+    await post({ razorpayAccountId: 'acc_ABCDEFGHIJKLMN' });
+    expect(doc.razorpayAccountId).toBeUndefined();
+  });
+});

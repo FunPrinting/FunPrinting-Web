@@ -895,6 +895,8 @@ export default function PartnerDashboard() {
         </Alert>
       ) : null}
 
+      <PartnerPayoutsCard />
+
       <div className="grid gap-4 sm:grid-cols-3">
         {[
           { label: 'Today', value: rupees(financials?.todayEarnings ?? 0) },

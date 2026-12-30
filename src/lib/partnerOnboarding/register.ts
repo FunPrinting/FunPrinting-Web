@@ -22,7 +22,7 @@ export async function registerPartner(userId: string, input: RegisterPartnerInpu
   const street = [input.address.line1, input.address.line2].filter(Boolean).join(', ');
   let partner;
   try {
-    partner = await Partner.create({
+    partner = new Partner({
       userId,
       businessName: input.shopName,
       ownerName: input.ownerName,
@@ -38,6 +38,8 @@ export async function registerPartner(userId: string, input: RegisterPartnerInpu
       servicesOffered: defaultServicesOffered(),
       deliveryPoints: [],
     });
+    // No pin yet: the Partner pre-save hook leaves location out (src/models/Partner.ts)
+    await partner.save();
   } catch (error) {
     // Two registrations at once: the other one won
     if ((error as { code?: number }).code === 11000) {

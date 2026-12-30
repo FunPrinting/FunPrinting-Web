@@ -39,8 +39,8 @@ export function payoutIssue(error: z.ZodError): { field?: string; error: string 
   const issue = error.issues[0];
   if (!issue) return { error: 'Invalid payout details' };
   const field = issue.path.length ? String(issue.path[0]) : undefined;
-  // Missing/unknown method → the discriminator message is not friendly
-  if (field === 'method' || (!field && issue.code === 'invalid_union')) return { field: 'method', error: 'Choose UPI or bank account' };
+  // Missing body / unknown method: the discriminator message is not friendly
+  if (!field || field === 'method') return { field: 'method', error: 'Choose UPI or bank account' };
   return { field, error: issue.message };
 }
 

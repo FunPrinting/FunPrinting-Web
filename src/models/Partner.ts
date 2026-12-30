@@ -338,6 +338,14 @@ const partnerSchema = new mongoose.Schema<IPartner>({
   timestamps: true,
 });
 
+// A shop registered without a pin (POST /api/partner/register) has no location. The schema
+// default { type: 'Point' } without coordinates is not GeoJSON and the 2dsphere index would
+// refuse the document, so an incomplete location is left out until the shop sets its pin.
+partnerSchema.pre('save', function () {
+  const c = this.location?.coordinates;
+  if (!Array.isArray(c) || c.length !== 2) this.set('location', undefined);
+});
+
 // Geospatial index for $near queries
 partnerSchema.index({ location: '2dsphere' });
 partnerSchema.index({ 'deliveryPoints.location': '2dsphere' });

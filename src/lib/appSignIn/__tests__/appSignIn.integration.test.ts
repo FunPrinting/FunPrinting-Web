@@ -201,7 +201,15 @@ describe('POST /api/mobile/auth/verify-otp', () => {
     const code = await sendAppCode('noshop@example.com');
     const res = await verifyOtpRoute(json('/api/mobile/auth/verify-otp', { email: 'noshop@example.com', otp: code, app: 'partner', platform: 'android' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ success: false, code: 'not_a_partner', error: 'This account has no print shop yet.', applyUrl: '/partner' });
+    expect(await res.json()).toEqual({
+      success: false,
+      code: 'not_a_partner',
+      error: 'This account has no print shop yet.',
+      applyUrl: '/partner',
+      onboardingToken: expect.stringMatching(/^po1\./),
+      email: 'noshop@example.com',
+      name: expect.anything(),
+    });
     expect(await PartnerDevice.countDocuments()).toBe(0);
   });
 
@@ -319,7 +327,7 @@ describe('POST /api/mobile/auth/google/native', () => {
   it('partner app without a shop: 403 not_a_partner', async () => {
     const res = await post(idToken(), { app: 'partner' });
     expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: 'not_a_partner', applyUrl: '/partner' });
+    expect(await res.json()).toMatchObject({ code: 'not_a_partner', applyUrl: '/partner', onboardingToken: expect.stringMatching(/^po1\./), email: 'gita@gmail.com', name: 'Gita' });
   });
 
   it.each([

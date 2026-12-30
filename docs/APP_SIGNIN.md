@@ -76,7 +76,8 @@ Partner app: the same camelCase fields plus `partnerId`, and the snake_case fiel
 ## Error response
 
 ```json
-{ "success": false, "code": "not_a_partner", "error": "This account has no print shop yet.", "applyUrl": "/partner" }
+{ "success": false, "code": "not_a_partner", "error": "This account has no print shop yet.", "applyUrl": "/partner",
+  "onboardingToken": "po1.…", "email": "owner@example.com", "name": "Owner" }
 ```
 
 Show `error` to the user and branch on `code`. Codes used by all three endpoints:
@@ -84,7 +85,7 @@ Show `error` to the user and branch on `code`. Codes used by all three endpoints
 | HTTP | `code` | Meaning |
 |---|---|---|
 | 400 | `invalid_request` | Missing or invalid field |
-| 403 | `not_a_partner` | `app: 'partner'`, and the account has no Partner record. `applyUrl: '/partner'` (open `<web>/partner` in the browser) |
+| 403 | `not_a_partner` | `app: 'partner'`, and the account has no Partner record. `applyUrl: '/partner'` (open `<web>/partner` in the browser). Also `onboardingToken` (30 min), `email`, `name` (may be null): register the shop in-app with `POST /api/partner/register` (docs/PAYOUTS.md) |
 | 403 | `partner_pending_approval` | Partner record exists but is not approved yet (`isActive: false`). `applyUrl: '/partner/dashboard'`. This is the same rule as `/api/partner/device-auth/code` |
 | 403 | `partner_inactive` | The partner was deactivated between the check and the sign-in |
 | 426 | `upgrade_required` | Partner app below the minimum version |
