@@ -73,8 +73,14 @@ export interface TokenPair {
   partnerId: string;
 }
 
+/**
+ * Approved partners, and partners that registered in the app and wait for their first
+ * approval (pendingApproval, docs/PAYOUTS.md): they may sign in to finish setup (payouts,
+ * profile); order routes still refuse them (resolvePartnerRequest checks isActive).
+ * A partner an admin deactivated has isActive false and no pendingApproval.
+ */
 async function activePartner(partnerId: string) {
-  const partner = await Partner.findOne({ _id: partnerId, isActive: true }).select('_id userId').lean<{ _id: unknown; userId: string } | null>();
+  const partner = await Partner.findOne({ _id: partnerId, $or: [{ isActive: true }, { pendingApproval: true }] }).select('_id userId').lean<{ _id: unknown; userId: string } | null>();
   if (!partner) throw new DeviceAuthError('Partner account is not active', 403, 'partner_inactive');
   return partner;
 }

@@ -4,8 +4,9 @@ import connectDB from '@/lib/mongodb';
 import Partner from '@/models/Partner';
 import { authKv } from '@/lib/authKv';
 import { CustomerAuthError, issueCustomerSession } from '@/lib/customerAuth/service';
-import { DeviceAuthError, issuePartnerSession } from '@/lib/partnerAuth/service';
+import { DeviceAuthError, issuePartnerSession, type TokenPair } from '@/lib/partnerAuth/service';
 import { isAppTooOld } from '@/lib/partnerAuth/appVersion';
+import { issueOnboardingToken } from '@/lib/partnerOnboarding/token';
 import type { AccountUser } from '@/lib/accounts';
 import type { SignInApp, SignInPlatform } from '@/lib/appSignIn/redirect';
 
@@ -48,6 +49,29 @@ export interface AppSessionOptions {
 
 const publicUser = (user: AccountUser) => ({ id: String(user._id), email: String(user.email).toLowerCase(), name: user.name || '' });
 
+/** The partner app session body (verify-otp, Google sign-in, POST /api/partner/register). */
+export function partnerSessionBody(pair: TokenPair, user: AccountUser): Record<string, unknown> {
+  return {
+    success: true,
+    app: 'partner',
+    accessToken: pair.accessToken,
+    tokenType: 'Bearer',
+    expiresIn: pair.accessTokenExpiresIn,
+    refreshToken: pair.refreshToken,
+    refreshTokenExpiresAt: pair.refreshTokenExpiresAt,
+    deviceId: pair.deviceId,
+    partnerId: pair.partnerId,
+    user: publicUser(user),
+    access_token: pair.accessToken,
+    token_type: 'Bearer',
+    expires_in: pair.accessTokenExpiresIn,
+    refresh_token: pair.refreshToken,
+    refresh_token_expires_at: pair.refreshTokenExpiresAt,
+    device_id: pair.deviceId,
+    partner_id: pair.partnerId,
+  };
+}
+
 /**
  * Issues the app session for a signed-in user. Response body fields:
  *   all apps: success, app, accessToken, tokenType, expiresIn, refreshToken, refreshTokenExpiresAt, deviceId, user
@@ -79,7 +103,18 @@ export async function issueAppSession(user: AccountUser, opts: AppSessionOptions
   await connectDB();
   const partner = await Partner.findOne({ userId }).select('_id isActive').lean<{ _id: unknown; isActive: boolean } | null>();
   // Same rules as /api/partner/device-auth/code: no shop yet, or not approved yet
-  if (!partner) throw new AppSignInError('This account has no print shop yet.', 403, 'not_a_partner', { applyUrl: '/partner' });
+  if (!partner) {
+    // The identity is proven here (email code / Google), so the app may register a shop
+    // in-app with POST /api/partner/register (30 min, docs/PAYOUTS.md)
+    const pub = publicUser(user);
+    const { token } = issueOnboardingToken({ id: pub.id, email: pub.email }, opts.platform);
+    throw new AppSignInError('This account has no print shop yet.', 403, 'not_a_partner', {
+      applyUrl: '/partner',
+      onboardingToken: token,
+      email: pub.email,
+      name: user.name || null,
+    });
+  }
   if (!partner.isActive) {
     throw new AppSignInError('Your print shop is waiting for approval.', 403, 'partner_pending_approval', { applyUrl: '/partner/dashboard' });
   }
@@ -98,25 +133,7 @@ export async function issueAppSession(user: AccountUser, opts: AppSessionOptions
       appVersion: opts.appVersion,
       ip: opts.ip,
     });
-    return {
-      success: true,
-      app: 'partner',
-      accessToken: pair.accessToken,
-      tokenType: 'Bearer',
-      expiresIn: pair.accessTokenExpiresIn,
-      refreshToken: pair.refreshToken,
-      refreshTokenExpiresAt: pair.refreshTokenExpiresAt,
-      deviceId: pair.deviceId,
-      partnerId: pair.partnerId,
-      user: publicUser(user),
-      access_token: pair.accessToken,
-      token_type: 'Bearer',
-      expires_in: pair.accessTokenExpiresIn,
-      refresh_token: pair.refreshToken,
-      refresh_token_expires_at: pair.refreshTokenExpiresAt,
-      device_id: pair.deviceId,
-      partner_id: pair.partnerId,
-    };
+    return partnerSessionBody(pair, user);
   } catch (error) {
     if (error instanceof DeviceAuthError) throw new AppSignInError(error.message, error.status, error.code);
     throw error;

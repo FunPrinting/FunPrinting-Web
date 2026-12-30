@@ -20,7 +20,10 @@ function devTransport() {
   return { target: 'pino-pretty', options: { colorize: true, translateTime: 'HH:MM:ss' } };
 }
 
+/** Payout details (docs/PAYOUTS.md): redacted at the top level and up to two levels deep. */
+export const PAYOUT_SECRET_KEYS = ['accountNumber', 'account_number', 'confirmAccountNumber', 'vpa', 'ifsc', 'ifsc_code', 'pan', 'bank_account', 'settlement_accounts'];
 export const REDACT_PATHS = [
+  ...PAYOUT_SECRET_KEYS.flatMap((k) => [k, `*.${k}`, `*.*.${k}`]),
   '*.password',
   '*.token',
   '*.accessToken',
