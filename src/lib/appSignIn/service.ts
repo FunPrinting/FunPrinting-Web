@@ -101,7 +101,7 @@ export async function issueAppSession(user: AccountUser, opts: AppSessionOptions
   }
 
   await connectDB();
-  const partner = await Partner.findOne({ userId }).select('_id isActive').lean<{ _id: unknown; isActive: boolean } | null>();
+  const partner = await Partner.findOne({ userId }).select('_id isActive pendingApproval').lean<{ _id: unknown; isActive: boolean; pendingApproval?: boolean } | null>();
   // Same rules as /api/partner/device-auth/code: no shop yet, or not approved yet
   if (!partner) {
     // The identity is proven here (email code / Google), so the app may register a shop
@@ -115,7 +115,10 @@ export async function issueAppSession(user: AccountUser, opts: AppSessionOptions
       name: user.name || null,
     });
   }
-  if (!partner.isActive) {
+  // A shop waiting for approval may sign back in to the phone app to finish setup
+  // (payouts, profile); order routes still refuse it. Print stations wait for approval.
+  const pendingPhone = partner.pendingApproval === true && opts.platform !== 'desktop';
+  if (!partner.isActive && !pendingPhone) {
     throw new AppSignInError('Your print shop is waiting for approval.', 403, 'partner_pending_approval', { applyUrl: '/partner/dashboard' });
   }
   const devicePlatform = opts.platform === 'desktop' ? 'desktop' : 'mobile';
