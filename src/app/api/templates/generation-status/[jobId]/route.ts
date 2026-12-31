@@ -31,6 +31,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json({ success: true, status: job.status, progress, pdfUrl: job.pdfUrl, wordUrl: job.wordUrl, error: job.error });
   } catch (error) {
     console.error('generation-status error:', error);
-    return NextResponse.json({ success: false, status: 'failed', error: 'Job store is unavailable. Please check UPSTASH_REDIS environment variables.' }, { status: 503 });
+    // No status: a short outage must not end the client's polling
+    return NextResponse.json({ success: false, error: 'The document service is busy. Please try again in a moment.' }, { status: 503 });
   }
 }

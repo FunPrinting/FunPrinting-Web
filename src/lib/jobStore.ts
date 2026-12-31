@@ -26,6 +26,14 @@ const redis = new Redis({
   token: process.env.UPSTASH_REDIS_REST_TOKEN,
 });
 
+/** Redis could not be reached. Callers answer 503 instead of treating the job as missing. */
+export class JobStoreError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'JobStoreError';
+  }
+}
+
 const JOB_KEY_PREFIX = 'job:';
 const JOB_TTL_SECONDS = 3600; // 1 hour TTL
 
@@ -34,7 +42,7 @@ const JOB_TTL_SECONDS = 3600; // 1 hour TTL
  */
 export const jobStore = {
   /**
-   * Get a job by ID from Redis
+   * Get a job by ID from Redis (null when it doesn't exist or expired). Throws JobStoreError.
    */
   async get(jobId: string): Promise<JobStatus | null> {
     try {
@@ -42,18 +50,19 @@ export const jobStore = {
       return data || null;
     } catch (error) {
       console.error(`❌ Redis GET error for job ${jobId}:`, error);
-      return null;
+      throw new JobStoreError('Job store unavailable', { cause: error });
     }
   },
 
   /**
-   * Set a job in Redis with auto-expiry
+   * Set a job in Redis with auto-expiry. Throws JobStoreError.
    */
   async set(jobId: string, data: JobStatus): Promise<void> {
     try {
       await redis.set(`${JOB_KEY_PREFIX}${jobId}`, data, { ex: JOB_TTL_SECONDS });
     } catch (error) {
       console.error(`❌ Redis SET error for job ${jobId}:`, error);
+      throw new JobStoreError('Job store unavailable', { cause: error });
     }
   },
 

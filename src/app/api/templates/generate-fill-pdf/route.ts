@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, after } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { fillDocxTemplate } from '@/lib/docxProcessor';
 import { uploadFile } from '@/lib/storage';
-import { jobStore } from '@/lib/jobStore';
+import { jobStore, JobStoreError } from '@/lib/jobStore';
 import { generationRateLimit, getClientIdentifier, checkRateLimit } from '@/lib/ratelimit';
 import { isAdminSession, requireUser } from '@/lib/authz';
 import { canViewTemplate } from '@/lib/templateAuth';
@@ -27,7 +27,8 @@ async function convertInBackground(jobId: string, userId: string, filled: Buffer
   } catch (err) {
     const error = err instanceof ConversionError ? 'PDF conversion is unavailable right now. You can still download the Word document.' : 'PDF conversion failed. You can still download the Word document.';
     logger.error({ jobId, err: err instanceof Error ? err.message : err, attempts: err instanceof ConversionError ? err.attempts : undefined }, 'template PDF conversion failed');
-    await jobStore.set(jobId, { jobId, userId, wordUrl, status: 'failed', error, createdAt });
+    // Nothing to answer from here; the client gives up polling after a few minutes
+    await jobStore.set(jobId, { jobId, userId, wordUrl, status: 'failed', error, createdAt }).catch((e) => logger.error({ jobId, err: e instanceof Error ? e.message : e }, 'could not save failed template job'));
   }
 }
 
@@ -86,6 +87,10 @@ export async function POST(request: NextRequest) {
     if (counted) await releaseTemplateGeneration(counted).catch((err) => log.error({ err }, 'could not release template generation'));
     if (error instanceof TemplateError || error instanceof FileFetchError) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
+    if (error instanceof JobStoreError) {
+      log.error({ err: error.cause }, 'template job store unavailable');
+      return NextResponse.json({ success: false, error: 'The document service is busy. Please try again in a moment.' }, { status: 503 });
     }
     log.error({ err: error }, 'template generation failed');
     return NextResponse.json({ success: false, error: 'Failed to generate document' }, { status: 500 });
