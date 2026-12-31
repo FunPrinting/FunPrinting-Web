@@ -279,6 +279,28 @@ function getTargetXmlPaths(zip: PizZip): string[] {
 }
 
 /**
+ * A content control bound to data (`<w:dataBinding>`, e.g. Word's cover page Title or Company
+ * fields) shows the value in its data part, not its own text: Word and LibreOffice redisplay
+ * `{{College}}` from customXml/item1.xml even after the control's text was filled. The data
+ * parts are plain XML text, so placeholders in them are replaced directly.
+ */
+function fillBoundData(zip: PizZip, lookup: Map<string, string>): void {
+  const parts = Object.keys(zip.files).filter((f) => /^customXml\/item\d+\.xml$/.test(f) || /^docProps\/(core|app|custom)\.xml$/.test(f));
+  assertPartSizes(zip, parts);
+  for (const part of parts) {
+    const xml = zip.file(part)?.asText();
+    if (!xml || !xml.includes('{{')) continue;
+    const next = xml.replace(/\{\{([^{}<>]+)\}\}/g, (whole, rawKey: string) => {
+      const key = rawKey.trim();
+      const normalized = normalizePlaceholderName(key);
+      const value = lookup.get(key) ?? lookup.get(key.toLowerCase()) ?? lookup.get(normalized) ?? lookup.get(normalized.toLowerCase());
+      return value === undefined ? whole : escapeXml(value);
+    });
+    if (next !== xml) zip.file(part, next);
+  }
+}
+
+/**
  * Fill a DOCX template using the Full Run-Aware XML Pipeline.
  *
  * Coalesces split `<w:r><w:t>` runs per paragraph so fragmented tags like
@@ -332,6 +354,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
     zip.file(xmlPath, xmlContent);
   }
 
+  fillBoundData(zip, lookup);
   return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 

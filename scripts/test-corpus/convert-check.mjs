@@ -65,7 +65,7 @@ for (const e of manifest) {
     if (e.pdf?.landscapePage && !landscape) r.problems.push('landscape section lost');
     const t = norm(text);
     const tNoSpace = t.replace(/ /g, '');
-    const wanted = [...(e.pdf?.text ?? []), ...(e.expect ?? []).filter((s) => s.length < 60)];
+    const wanted = [...(e.pdf?.text ?? []), ...(e.expect ?? []).filter((s) => s.length < 60)].filter((s) => !(e.pdfSkips ?? []).includes(s));
     for (const s of wanted) {
       if (t.includes(norm(s)) || tNoSpace.includes(norm(s).replace(/ /g, ''))) continue;
       // pdfjs extracts Devanagari/Arabic with reordered or split glyphs; record, don't fail

@@ -56,6 +56,10 @@ export async function checkFilled(c: CorpusCase, input: Buffer, output: Buffer):
   const before = Object.keys(new PizZip(input).files).filter((f) => !f.endsWith('/'));
   for (const f of before) if (!zip.file(f) && !/vbaProject|vbaData/.test(f)) problems.push(`part lost: ${f}`);
 
+  // Bound content controls display the value from their data part
+  for (const f of Object.keys(zip.files).filter((n) => /^customXml\/item\d+\.xml$/.test(n))) {
+    for (const key of c.placeholders ?? []) if (key in c.data && zip.file(f)!.asText().includes(`{{${key}}}`)) problems.push(`bound data ${f} still holds {{${key}}}`);
+  }
   const text = storyText(output);
   const flat = text.replace(/\n/g, ' ');
   for (const s of c.expect ?? []) if (!text.includes(s) && !flat.includes(s)) problems.push(`missing text: ${JSON.stringify(s.slice(0, 80))}`);

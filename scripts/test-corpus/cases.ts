@@ -49,6 +49,8 @@ export interface CorpusCase {
   keep?: string[];
   /** Expected text mammoth does not show (it reads only the VML fallback of a text box and skips w:fldSimple). */
   mammothSkips?: string[];
+  /** Expected text a PDF renderer does not draw (the unused copy of a text box). */
+  pdfSkips?: string[];
   /** Filling (and extracting) must be refused with this message. */
   error?: RegExp;
   /** For the LibreOffice check (scripts/test-corpus/convert-check.mjs). */
@@ -206,7 +208,8 @@ export const corpusCases: CorpusCase[] = [
     title: 'Tables, nested table, merged cells (column span and vertical merge)',
     build: () => {
       const cell = (t: string, o: Record<string, unknown> = {}) => new TableCell({ children: [p(t)], ...o });
-      const inner = new Table({ rows: [new TableRow({ children: [cell('Inner: {{Inner Value}}'), cell('x')] })] });
+      // Real widths: the docx library's default grid is 100 twips per column, which LibreOffice draws too narrow to show text
+      const inner = new Table({ width: { size: 3000, type: WidthType.DXA }, columnWidths: [2000, 1000], rows: [new TableRow({ children: [cell('Inner: {{Inner Value}}'), cell('x')] })] });
       return pack(
         new Document({
           sections: [
@@ -299,6 +302,8 @@ export const corpusCases: CorpusCase[] = [
     expect: ['Before box Asha', 'after box Asha', 'Certificate of Merit (modern)', 'Certificate of Merit (fallback)', 'VML box: Asha', 'Asha again after the boxes'],
     forbid: ['{{', 'Box Title}}'],
     mammothSkips: ['Certificate of Merit (modern)'],
+    // Viewers draw one of the two copies; LibreOffice draws the DrawingML one
+    pdfSkips: ['Certificate of Merit (fallback)'],
     pdf: { text: ['Certificate of Merit', 'Asha'] },
   },
   {
