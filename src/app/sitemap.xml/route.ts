@@ -54,6 +54,12 @@ export async function GET() {
       priority: 0.3,
     },
     {
+      url: `${cleanBaseUrl}/account/delete`,
+      lastModified: new Date(),
+      changeFrequency: 'yearly' as const,
+      priority: 0.3,
+    },
+    {
       url: `${cleanBaseUrl}/terms`,
       lastModified: new Date(),
       changeFrequency: 'yearly' as const,
