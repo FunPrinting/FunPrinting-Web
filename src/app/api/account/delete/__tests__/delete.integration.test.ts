@@ -45,6 +45,7 @@ import { POST as verifyOtpRoute } from '@/app/api/mobile/auth/verify-otp/route';
 import { POST as deleteAccountRoute } from '@/app/api/account/delete/route';
 import { POST as deleteShopRoute } from '@/app/api/partner/delete/route';
 import { POST as addTeam } from '@/app/api/partner/team/route';
+import { POST as acceptInviteRoute } from '@/app/api/partner/invites/accept/route';
 import { GET as getProfile } from '@/app/api/partner/profile/route';
 import { POST as registerRoute } from '@/app/api/partner/register/route';
 import { GET as getShopByCode } from '@/app/api/shops/[code]/route';
@@ -255,8 +256,9 @@ describe('POST /api/partner/delete', () => {
   it('a member cannot delete the shop but can delete their own account (removed from the team)', async () => {
     const owner = await shopOwner();
     await addTeam(req('/api/partner/team', 'POST', { email: 'helper@example.com' }, bearer(owner.token)));
-    const member = await (await appSignIn('helper@example.com')).json();
-
+    // Joins by accepting the invitation offered at sign-in (docs/PARTNER_TEAM.md)
+    const offer = await (await appSignIn('helper@example.com')).json();
+    const member = (await (await acceptInviteRoute(req('/api/partner/invites/accept', 'POST', { id: offer.invites[0].id }, { authorization: `Bearer ${offer.onboardingToken}` }))).json()).session;
     const res = await deleteShopRoute(req('/api/partner/delete', 'POST', { confirm: 'Ravi Prints' }, bearer(member.accessToken)));
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ success: false, code: 'owner_only' });

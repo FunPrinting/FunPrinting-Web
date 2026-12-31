@@ -112,7 +112,9 @@ export async function deleteShop(partnerId: string, { checkOrders = true }: { ch
     }
   );
 
-  // 3. Clean up: QR codes stop working, devices and their push tokens are gone
+  // 3. Clean up: QR codes stop working, open team invitations, devices and their push tokens are gone
+  const { cancelInvites } = await import('@/lib/partnerTeam');
+  await cancelInvites({ partnerId });
   await Shop.updateMany({ partnerId }, { $set: { isActive: false }, $unset: { phone: '' } });
   const devices = await PartnerDevice.find({ partnerId }).select('expoPushToken').lean<Array<{ expoPushToken?: string }>>();
   const tokens = devices.map((d) => d.expoPushToken).filter((t): t is string => Boolean(t));
@@ -288,7 +290,11 @@ export async function deleteAccount(userId: string): Promise<void> {
 
   // 3. Shop and team
   if (owned) await deleteShop(String(owned._id), { checkOrders: false });
-  if (email) await Partner.updateMany({ 'team.email': email }, { $pull: { team: { email } } });
+  if (email) {
+    await Partner.updateMany({ 'team.email': email }, { $pull: { team: { email } } });
+    const { cancelInvites } = await import('@/lib/partnerTeam');
+    await cancelInvites({ email });
+  }
 
   // 4. Records kept by law are anonymised; the rest is deleted
   const files = await anonymiseCustomerRecords(userId, email);

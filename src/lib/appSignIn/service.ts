@@ -109,11 +109,16 @@ export async function issueAppSession(user: AccountUser, opts: AppSessionOptions
     // in-app with POST /api/partner/register (30 min, docs/PAYOUTS.md)
     const pub = publicUser(user);
     const { token } = issueOnboardingToken({ id: pub.id, email: pub.email }, opts.platform);
+    // Open team invitations for this (just proven) email: the app offers Accept / Decline
+    // before "Register your shop" (POST /api/partner/invites/accept, docs/PARTNER_TEAM.md)
+    const { invitesForEmail } = await import('@/lib/partnerTeam');
+    const invites = await invitesForEmail(pub.email).catch(() => []);
     throw new AppSignInError('This account has no print shop yet.', 403, 'not_a_partner', {
       applyUrl: '/partner',
       onboardingToken: token,
       email: pub.email,
       name: user.name || null,
+      invites,
     });
   }
   // A shop waiting for approval may sign back in to the phone app to finish setup

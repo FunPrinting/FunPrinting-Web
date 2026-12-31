@@ -94,7 +94,7 @@ describe('partner onboarding in the app', () => {
     const denied = await signIn.json();
     expect(denied).toEqual({
       success: false, code: 'not_a_partner', error: 'This account has no print shop yet.', applyUrl: '/partner',
-      onboardingToken: expect.stringMatching(/^po1\./), email: 'ravi@example.com', name: expect.anything(),
+      onboardingToken: expect.stringMatching(/^po1\./), email: 'ravi@example.com', name: expect.anything(), invites: [],
     });
     const auth = { authorization: `Bearer ${denied.onboardingToken}` };
 

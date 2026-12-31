@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolvePartnerRequest } from '@/lib/authz';
 import { checkRateLimit, teamRateLimit } from '@/lib/ratelimit';
-import { addTeamMember, removeTeamMember, TeamError, teamView } from '@/lib/partnerTeam';
+import { inviteTeamMember, removeTeamMember, TeamError, teamView } from '@/lib/partnerTeam';
 
 /**
  * Shop team (docs/PARTNER_TEAM.md).
- *   GET    → { team: { owner:{email,name}, members:[{email,addedAt}], limit, role } }
- *   POST   { email } (owner)                       → { team }
- *   DELETE { email } (owner, or a member leaving)  → { team }
+ *   GET    → { team: { owner:{email,name}, members:[{email,addedAt}], invites:[{email,invitedAt,expiresAt,expired}], limit, role } }
+ *   POST   { email } (owner) → emails an invitation; 201 { team } (new) or 200 { team } (resent)
+ *   DELETE { email } (owner: remove a member or cancel an invitation; a member: leave) → { team }
  * Errors: { success:false, code, error } with 400 invalid_email | team_full, 403 owner_only,
  * 404 not_member, 409 already_member | email_in_use, 429.
  */
@@ -34,17 +34,21 @@ export async function POST(request: NextRequest) {
   if (limited) return limited;
   const email = await readEmail(request);
   if (!email) return fail(400, 'invalid_email', 'Enter a valid email address');
+  let invite;
   try {
-    await addTeamMember(partnerId, email);
+    invite = await inviteTeamMember(partnerId, email, resolved.userId);
   } catch (error) {
     if (error instanceof TeamError) return fail(error.status, error.code, error.message);
     throw error;
   }
+  // Nothing is added until the person accepts (docs/PARTNER_TEAM.md)
+  const { default: User } = await import('@/models/User');
+  const owner = await User.findById(resolved.userId).select('name').lean<{ name?: string } | null>().catch(() => null);
   const { sendTeamInviteEmail } = await import('@/lib/jobs/emails');
-  void sendTeamInviteEmail({ to: email.trim().toLowerCase(), shop: resolved.partner.businessName }).catch(() => undefined);
+  await sendTeamInviteEmail({ to: invite.email, shop: resolved.partner.businessName, inviter: owner?.name || null, token: invite.token, expiresAt: invite.expiresAt }).catch(() => undefined);
   const { default: Partner } = await import('@/models/Partner');
   const fresh = await Partner.findById(partnerId).select('userId team').lean();
-  return NextResponse.json({ team: await teamView(fresh as never, 'owner') }, { status: 201, headers: NO_STORE });
+  return NextResponse.json({ team: await teamView(fresh as never, 'owner') }, { status: invite.resent ? 200 : 201, headers: NO_STORE });
 }
 
 export async function DELETE(request: NextRequest) {
