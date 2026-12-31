@@ -166,6 +166,11 @@ export interface IPartner {
    * full account number or UPI ID.
    */
   payout?: IPartnerPayout;
+  /**
+   * Other emails that may sign in to this shop (docs/PARTNER_TEAM.md). The owner (userId)
+   * adds them; a person signs in with that email (code or Google) to prove it is theirs.
+   */
+  team?: Array<{ email: string; addedAt: Date }>;
   // auto: paid orders go straight to the print queue; manual: the partner accepts each order
   acceptanceMode: 'auto' | 'manual';
   /**
@@ -308,6 +313,10 @@ const partnerSchema = new mongoose.Schema<IPartner>({
     ),
     required: false,
   },
+  team: {
+    type: [new mongoose.Schema({ email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 }, addedAt: { type: Date, required: true } }, { _id: false })],
+    default: undefined,
+  },
   acceptanceMode: { type: String, enum: ['auto', 'manual'], default: 'auto' },
   cod: {
     enabled: { type: Boolean, default: false },
@@ -349,5 +358,7 @@ partnerSchema.pre('save', function () {
 // Geospatial index for $near queries
 partnerSchema.index({ location: '2dsphere' });
 partnerSchema.index({ 'deliveryPoints.location': '2dsphere' });
+// An email belongs to at most one shop's team
+partnerSchema.index({ 'team.email': 1 }, { unique: true, partialFilterExpression: { 'team.email': { $exists: true } } });
 
 export default mongoose.models.Partner || mongoose.model<IPartner>('Partner', partnerSchema);

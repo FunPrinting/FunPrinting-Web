@@ -228,3 +228,11 @@ export const payoutRateLimit = new Ratelimit({
     prefix: 'ratelimit:partner-payout',
     analytics: false,
 });
+
+/** Adding people to a shop's team (POST /api/partner/team), per shop: 10 per hour. */
+export const teamRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(10, '1 h'),
+    prefix: 'ratelimit:partner-team',
+    analytics: false,
+});

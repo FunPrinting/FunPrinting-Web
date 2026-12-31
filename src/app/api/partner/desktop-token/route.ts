@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import jwt from 'jsonwebtoken';
 import connectDB from '@/lib/mongodb';
 import User from '@/models/User';
-import Partner from '@/models/Partner';
+import { findPartnerForUser } from '@/lib/partnerTeam';
 import { getSessionUser } from '@/lib/authz';
 
 /**
@@ -41,7 +41,7 @@ export async function GET() {
 
     const userId = dbUser._id.toString();
     const userRole: string = dbUser.role || 'customer';
-    const partner = await Partner.findOne({ userId });
+    const partner = (await findPartnerForUser(userId))?.partner ?? null;
 
     // A token needs a Partner document (its _id is the routing key for print jobs)
     if (!partner) {

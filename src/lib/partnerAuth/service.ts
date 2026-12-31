@@ -79,9 +79,12 @@ export interface TokenPair {
  * profile); order routes still refuse them (resolvePartnerRequest checks isActive).
  * A partner an admin deactivated has isActive false and no pendingApproval.
  */
-async function activePartner(partnerId: string) {
-  const partner = await Partner.findOne({ _id: partnerId, $or: [{ isActive: true }, { pendingApproval: true }] }).select('_id userId').lean<{ _id: unknown; userId: string } | null>();
+async function activePartner(partnerId: string, userId: string) {
+  const partner = await Partner.findOne({ _id: partnerId, $or: [{ isActive: true }, { pendingApproval: true }] }).select('_id userId team').lean<{ _id: unknown; userId: string; team?: Array<{ email: string }> } | null>();
   if (!partner) throw new DeviceAuthError('Partner account is not active', 403, 'partner_inactive');
+  // The owner, or a team member whose email is still on the team (docs/PARTNER_TEAM.md)
+  const { roleIn } = await import('@/lib/partnerTeam');
+  if (!(await roleIn(partner, userId))) throw new DeviceAuthError('You are no longer on this shop’s team.', 403, 'not_on_team');
   return partner;
 }
 
@@ -134,7 +137,7 @@ export async function issuePartnerSession(opts: {
 }): Promise<TokenPair> {
   partnerJwtSecret();
   await connectDB();
-  await activePartner(opts.partnerId);
+  await activePartner(opts.partnerId, opts.userId);
 
   const refreshToken = randomToken();
   const now = new Date();
@@ -187,7 +190,7 @@ export async function refreshTokens(refreshToken: string, ip?: string, appVersio
     throw new DeviceAuthError('Your session has ended. Please sign in again.', 401, 'invalid_grant');
   }
   try {
-    await activePartner(device.partnerId);
+    await activePartner(device.partnerId, device.userId);
   } catch (error) {
     await revokeDevice(device.deviceId, 'partner inactive');
     throw error;

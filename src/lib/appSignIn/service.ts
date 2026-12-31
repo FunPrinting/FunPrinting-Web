@@ -101,7 +101,9 @@ export async function issueAppSession(user: AccountUser, opts: AppSessionOptions
   }
 
   await connectDB();
-  const partner = await Partner.findOne({ userId }).select('_id isActive pendingApproval').lean<{ _id: unknown; isActive: boolean; pendingApproval?: boolean } | null>();
+  // The shop this account owns, or whose team lists its email (docs/PARTNER_TEAM.md)
+  const { findPartnerForUser } = await import('@/lib/partnerTeam');
+  const partner = (await findPartnerForUser<{ _id: unknown; isActive: boolean; pendingApproval?: boolean }>(userId, { select: '_id isActive pendingApproval', lean: true }))?.partner ?? null;
   // Same rules as /api/partner/device-auth/code: no shop yet, or not approved yet
   if (!partner) {
     // The identity is proven here (email code / Google), so the app may register a shop

@@ -248,14 +248,15 @@ export function canAccessOrder(
  *   fall back to Partner.findOne({ userId: sub }) for those.
  * - Otherwise the NextAuth session is used (web /partner/dashboard).
  *
- * Returns { partner, userId } or a 401/404 NextResponse. `partner` is null only when
+ * The caller may be the shop owner or a team member (role; docs/PARTNER_TEAM.md).
+ * Returns { partner, userId, role } or a 401/404 NextResponse. `partner` is null only when
  * `allowMissing` is true and the caller has no Partner document yet.
  */
 export async function resolvePartnerRequest(
   request: Request,
   { allowMissing = false, allowInactive = false }: { allowMissing?: boolean; allowInactive?: boolean } = {}
 ): Promise<
-  | { partner: any; userId: string; deviceId?: string }
+  | { partner: any; userId: string; deviceId?: string; role: 'owner' | 'member' }
   | NextResponse
 > {
   // Lazy imports keep this module light for routes that only need session helpers
@@ -286,12 +287,25 @@ export async function resolvePartnerRequest(
 
   await connectDB();
 
+  // Owner or team member (src/lib/partnerTeam.ts). Membership is checked on every request,
+  // so a removed team member loses access at once.
+  const { roleIn, findPartnerForUser } = await import('@/lib/partnerTeam');
   let partner = null;
+  let role: 'owner' | 'member' = 'owner';
   if (tokenPartnerId && /^[0-9a-fA-F]{24}$/.test(tokenPartnerId)) {
-    partner = await Partner.findOne({ _id: tokenPartnerId, userId });
+    const candidate = await Partner.findOne({ _id: tokenPartnerId });
+    const r = await roleIn(candidate, userId);
+    if (r) {
+      partner = candidate;
+      role = r;
+    }
   }
   if (!partner) {
-    partner = await Partner.findOne({ userId });
+    const found = await findPartnerForUser(userId);
+    if (found) {
+      partner = found.partner;
+      role = found.role;
+    }
   }
 
   if (!partner && !allowMissing) {
@@ -306,5 +320,5 @@ export async function resolvePartnerRequest(
   if (partner && !partner.isActive && !allowInactive) {
     return forbidden('Partner account is not active');
   }
-  return { partner, userId, deviceId };
+  return { partner, userId, deviceId, role };
 }
