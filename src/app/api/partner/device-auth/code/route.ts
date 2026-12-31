@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionUser } from '@/lib/authz';
 import connectDB from '@/lib/mongodb';
-import Partner from '@/models/Partner';
+import { findPartnerForUser } from '@/lib/partnerTeam';
 import User from '@/models/User';
 import { isAllowedCallback } from '@/lib/partnerAuth/callbacks';
 import { DeviceAuthError, issueAuthCode } from '@/lib/partnerAuth/service';
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     : await User.findOne({ email: sessionUser.email }).select('_id').lean<{ _id: unknown } | null>();
   if (!dbUser) return NextResponse.json({ error: 'User not found' }, { status: 404 });
   const userId = String(dbUser._id);
-  const partner = await Partner.findOne({ userId }).select('_id isActive').lean<{ _id: unknown; isActive: boolean } | null>();
+  const partner = (await findPartnerForUser<{ _id: unknown; isActive: boolean }>(userId, { select: '_id isActive', lean: true }))?.partner ?? null;
   if (!partner) return NextResponse.json({ error: 'not_a_partner', applyUrl: '/partner' }, { status: 403 });
   if (!partner.isActive) return NextResponse.json({ error: 'partner_pending_approval', applyUrl: '/partner/dashboard' }, { status: 403 });
 

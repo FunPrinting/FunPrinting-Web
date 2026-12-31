@@ -20,6 +20,8 @@ interface Partner {
   acceptanceMode?: 'auto' | 'manual';
   razorpayAccountId?: string;
   pendingApproval?: boolean;
+  /** Deleted by the owner (docs/ACCOUNT_DELETION.md); final. */
+  deletedAt?: string;
   payout?: { method: 'upi' | 'bank_account'; display: string; beneficiaryName: string; status: 'pending' | 'active' | 'failed'; failureReason?: string; linkedAccountId?: string };
   address?: { city?: string; zipCode?: string };
   delivery?: { courier?: { enabled: boolean }; self?: { enabled: boolean } };
@@ -101,7 +103,7 @@ export default function AdminPartnersView({ onSelectPartner, selectedPartnerId }
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-wrap gap-1">
-                    <Badge variant={p.isActive ? 'default' : 'outline'}>{p.isActive ? 'Approved' : 'Needs approval'}</Badge>
+                    {p.deletedAt ? <Badge variant="outline" className="text-destructive">Deleted</Badge> : <Badge variant={p.isActive ? 'default' : 'outline'}>{p.isActive ? 'Approved' : 'Needs approval'}</Badge>}
                     {p.isActive ? <Badge variant="secondary">{p.isOnline ? 'Online' : 'Offline'}</Badge> : null}
                     <Badge variant="outline">{p.acceptanceMode === 'manual' ? 'Accepts by hand' : 'Auto-accept'}</Badge>
                   </div>
@@ -151,7 +153,7 @@ export default function AdminPartnersView({ onSelectPartner, selectedPartnerId }
                 <TableCell className="text-right tabular-nums">{rupees(p.earnings?.totalRevenue)}</TableCell>
                 <TableCell className="text-right tabular-nums">{rupees(p.earnings?.pendingPayout)}</TableCell>
                 <TableCell className="text-right">
-                  {p.isActive ? (
+                  {p.deletedAt ? null : p.isActive ? (
                     <Button size="sm" variant="outline" disabled={busyId === p._id} onClick={() => setDeactivate(p)}>Deactivate</Button>
                   ) : (
                     <Button size="sm" disabled={busyId === p._id} onClick={() => patch(p, { isActive: true }, `${p.businessName} approved`)}>{busyId === p._id ? <Loader2 className="animate-spin" /> : null}Approve</Button>

@@ -17,7 +17,9 @@ import type { RegisterPartnerInput } from '@/lib/partnerOnboarding/validation';
  */
 export async function registerPartner(userId: string, input: RegisterPartnerInput): Promise<{ partner: { _id: unknown; isActive: boolean; pendingApproval?: boolean }; created: boolean }> {
   await connectDB();
-  const existing = await Partner.findOne({ userId });
+  // Already owns a shop, or works on another shop's team: one shop per account
+  const { findPartnerForUser } = await import('@/lib/partnerTeam');
+  const existing = (await findPartnerForUser(userId))?.partner;
   if (existing) return { partner: existing, created: false };
   const street = [input.address.line1, input.address.line2].filter(Boolean).join(', ');
   let partner;

@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { Toaster } from 'react-hot-toast';
+import { isPartnerPortalPath } from '@/lib/partnerPortal';
 
 interface ConditionalLayoutProps {
   children: React.ReactNode;
@@ -35,19 +36,32 @@ export default function ConditionalLayout({ children }: ConditionalLayoutProps) 
     );
   }
 
+  const toaster = (
+    <Toaster
+      position="top-right"
+      toastOptions={{
+        duration: 4000,
+        className: '!rounded-xl !border !bg-popover !text-popover-foreground !shadow-lg !text-sm',
+      }}
+    />
+  );
+  // Signed-in partner pages are a separate work tool with their own navbar
+  // (src/app/partner/(portal)/layout.tsx); /partner itself keeps the customer chrome
+  if (isPartnerPortalPath(pathname)) {
+    return (
+      <>
+        {toaster}
+        {children}
+      </>
+    );
+  }
   // An order chat thread (/chat/<id>) is a full-height messenger screen with its own header
   const isChatThread = /^\/chat\/[^/]+/.test(pathname);
 
   // For regular customer routes, show customer navbar and footer
   return (
     <>
-      <Toaster
-        position="top-right"
-        toastOptions={{
-          duration: 4000,
-          className: '!rounded-xl !border !bg-popover !text-popover-foreground !shadow-lg !text-sm',
-        }}
-      />
+      {toaster}
       <div className="min-h-screen flex flex-col">
         {isChatThread ? null : <Navbar />}
         <main id="main" className="flex-grow">

@@ -34,13 +34,12 @@ export async function GET(request: NextRequest) {
     const resolved = await resolvePartnerRequest(request, { allowMissing: true, allowInactive: true });
     if (resolved instanceof NextResponse) return resolved;
 
-    const { partner } = resolved;
-
+    const { partner, role } = resolved;
     if (!partner) {
       return NextResponse.json({ success: true, partner: null });
     }
-
-    return NextResponse.json({ success: true, partner });
+    // role: 'owner' | 'member' (docs/PARTNER_TEAM.md); the apps hide owner-only settings
+    return NextResponse.json({ success: true, partner, role });
   } catch (error) {
     console.error('Error fetching partner profile:', error);
     return NextResponse.json({ success: false, error: 'Failed to fetch profile' }, { status: 500 });
@@ -83,7 +82,20 @@ export async function POST(request: NextRequest) {
     if (partner) {
       // Update existing
       const wasOnline = Boolean(partner.isOnline);
-      partner.businessName = data.businessName || partner.businessName;
+      if (data.businessName !== undefined && data.businessName !== partner.businessName) {
+        const name = typeof data.businessName === 'string' ? data.businessName.trim().replace(/\s+/g, ' ') : '';
+        if (name.length < 2 || name.length > 80) {
+          return NextResponse.json({ success: false, code: 'invalid_name', field: 'businessName', error: 'Shop name must be 2 to 80 characters.' }, { status: 400 });
+        }
+        if (resolved.role !== 'owner') {
+          return NextResponse.json({ success: false, code: 'owner_only', error: 'Only the shop owner can rename the shop.' }, { status: 403 });
+        }
+        const oldName = partner.businessName;
+        partner.businessName = name;
+        // Shop 1 was named after the business: keep it in step (other shops keep their names)
+        const { default: Shop } = await import('@/models/Shop');
+        await Shop.updateOne({ partnerId: String(partner._id), autoCreated: true, name: oldName }, { $set: { name } }).catch(() => undefined);
+      }
       // razorpayAccountId is never set here: the server sets it from the payout account
       // (POST /api/partner/payout, docs/PAYOUTS.md); admins may override it.
 

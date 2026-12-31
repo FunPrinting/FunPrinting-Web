@@ -43,6 +43,10 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const resolved = await resolvePartnerRequest(request, { allowInactive: true });
   if (resolved instanceof NextResponse) return resolved;
+  // Where the money goes is the owner's decision (docs/PARTNER_TEAM.md)
+  if (resolved.role !== 'owner') {
+    return NextResponse.json({ success: false, code: 'owner_only', error: 'Only the shop owner can change the payout account.' }, { status: 403, headers: NO_STORE });
+  }
   const partnerId = String(resolved.partner._id);
   const limited = await checkRateLimit(payoutRateLimit, `partner-payout:${partnerId}`);
   if (limited) return limited;

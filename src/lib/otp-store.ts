@@ -91,3 +91,12 @@ export async function verifyOtp(email: string, code: string, purpose: OtpPurpose
   await kv.del(tKey);
   return { ok: true };
 }
+
+/** Removes every pending code of this email (account deletion). */
+export async function clearOtps(email: string): Promise<void> {
+  const kv = authKv();
+  for (const purpose of ['verify', 'app_signin'] as OtpPurpose[]) {
+    await kv.del(codeKey(purpose, email));
+    await kv.del(triesKey(purpose, email));
+  }
+}

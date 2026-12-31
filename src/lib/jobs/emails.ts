@@ -70,6 +70,21 @@ export async function sendPartnerApplicationEmail(opts: { businessName: string; 
   );
 }
 
+/** Someone was added to a shop's team (docs/PARTNER_TEAM.md). */
+export function sendTeamInviteEmail(opts: { to: string; shop: string }) {
+  const site = (process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || 'https://www.funprinting.store').replace(/\/+$/, '');
+  return send(
+    opts.to,
+    `You were added to ${opts.shop} on FunPrinting`,
+    layout(
+      `You can now manage ${opts.shop}`,
+      `<p>The owner of <b>${escape(opts.shop)}</b> added this email to their print shop on FunPrinting.</p>
+      <p>Sign in to the FunPrinting Partner app or the website with <b>${escape(opts.to)}</b> (email code or Google) to see the shop's orders and messages.</p>
+      <p><a href="${site}/partner/dashboard" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Open the partner dashboard</a></p>
+      <p style="color:#6b7280">If you don't know this shop, you can ignore this email.</p>`
+    )
+  );
+}
 /** A message from the contact form, sent to the admins. Reply goes to the customer. */
 export async function sendContactMessageEmail(opts: { name: string; email: string; phone: string; topic: string; message: string }) {
   const { getAdminEmails } = await import('@/lib/authz');

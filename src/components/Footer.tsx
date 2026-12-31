@@ -16,6 +16,7 @@ const SERVICE = [
 const POLICIES = [
   { href: '/terms', label: 'Terms & conditions' },
   { href: '/privacy', label: 'Privacy policy' },
+  { href: '/account/delete', label: 'Delete your account' },
   { href: '/cancellation-refund', label: 'Cancellation & refund' },
   { href: '/return-policy', label: 'Return policy' },
   { href: '/shipping-delivery', label: 'Shipping & delivery' },

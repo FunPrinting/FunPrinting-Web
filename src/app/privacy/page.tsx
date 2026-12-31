@@ -66,6 +66,7 @@ export default function PrivacyPage() {
           <li>correct anything that is wrong;</li>
           <li>delete your account and personal data. We may keep records we are legally required to keep, such as payment records.</li>
         </ul>
+        <p>You can delete your account yourself on your profile or in the app. See <Link href="/account/delete">how to delete your account</Link> for what is deleted and what is kept.</p>
       </LegalSection>
 
       <LegalSection id="contact" n={8} title="Contact">

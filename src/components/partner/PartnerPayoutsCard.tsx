@@ -27,8 +27,9 @@ const STATUS: Record<Payout['status'], { label: string; text: string }> = {
 /**
  * Payouts (docs/PAYOUTS.md): the shop enters a UPI ID or bank account; the server creates the
  * Razorpay linked account. Only the masked account is ever shown back.
+ * `readOnly` (team members, docs/PARTNER_TEAM.md): show the masked account, no form.
  */
-export function PartnerPayoutsCard() {
+export function PartnerPayoutsCard({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [payout, setPayout] = useState<Payout | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
   const [method, setMethod] = useState<'upi' | 'bank_account'>('upi');
@@ -77,7 +78,7 @@ export function PartnerPayoutsCard() {
   };
 
   const invalid = (f: string) => (error?.field === f ? true : undefined);
-  const showForm = editing || payout === null;
+  const showForm = !readOnly && (editing || payout === null);
 
   return (
     <Card>
@@ -100,10 +101,18 @@ export function PartnerPayoutsCard() {
             <p className="text-sm text-muted-foreground">{STATUS[payout.status].text}</p>
             {payout.failureReason ? <p className="text-sm text-destructive">{payout.failureReason}</p> : null}
           </CardContent>
-          <CardFooter className="border-t pt-6">
-            <Button variant="outline" onClick={() => setEditing(true)}>Change payout account</Button>
-          </CardFooter>
+          {readOnly ? null : (
+            <CardFooter className="border-t pt-6">
+              <Button variant="outline" onClick={() => setEditing(true)}>Change payout account</Button>
+            </CardFooter>
+          )}
         </>
+      ) : null}
+      {readOnly && payout === null ? (
+        <CardContent><p className="text-sm text-muted-foreground">No payout account yet.</p></CardContent>
+      ) : null}
+      {readOnly && payout !== undefined ? (
+        <CardFooter className="border-t pt-6"><p className="text-sm text-muted-foreground">Only the owner can change the payout account.</p></CardFooter>
       ) : null}
       {showForm && payout !== undefined ? (
         <form onSubmit={submit} autoComplete="off">
