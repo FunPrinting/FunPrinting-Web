@@ -154,8 +154,9 @@ export async function PUT(
       if (!Number.isFinite(nextPrice) || nextPrice < 0 || nextPrice > 10000) {
         return NextResponse.json({ success: false, error: 'The price can be at most ₹10,000.' }, { status: 400 });
       }
-      if (nextPaid && nextPrice <= 0) {
-        return NextResponse.json({ success: false, error: 'Paid templates require a valid price greater than 0' }, { status: 400 });
+      // ₹1 is the smallest amount that can be charged (less rounds to 0 paise)
+      if (nextPaid && nextPrice < 1) {
+        return NextResponse.json({ success: false, error: 'Paid templates need a price of at least ₹1' }, { status: 400 });
       }
       // Switching to paid needs somewhere to send the creator's money
       if (nextPaid && !template.isPaid) {

@@ -85,8 +85,9 @@ export async function POST(request: NextRequest) {
     if (category !== undefined && !TEMPLATE_CATEGORIES.some((c) => c.value === category)) {
       return NextResponse.json({ success: false, error: 'Choose a valid category.' }, { status: 400 });
     }
-    if (isPaid && Number(price) > 10000) {
-      return NextResponse.json({ success: false, error: 'The price can be at most ₹10,000.' }, { status: 400 });
+    // From ₹1 (less rounds to 0 paise and cannot be charged) to ₹10,000
+    if (isPaid && (!Number.isFinite(Number(price)) || Number(price) < 1 || Number(price) > 10000)) {
+      return NextResponse.json({ success: false, error: 'Enter a price from ₹1 to ₹10,000.' }, { status: 400 });
     }
 
     // Generate unique template ID
