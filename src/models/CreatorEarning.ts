@@ -7,6 +7,8 @@ export interface ICreatorEarning {
   orderId: string;
   razorpayPaymentId?: string;
   amount: number; // Amount to be paid to creator (INR)
+  /** Amount before any partial refund (INR); set by the first partial refund, so later ones compute from it. */
+  originalAmount?: number;
   platformShareAmount?: number; // Platform earnings for this order (for reporting)
   status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled';
   payoutMethod?: 'upi' | 'bank';
@@ -37,6 +39,11 @@ const creatorEarningSchema = new mongoose.Schema<ICreatorEarning>({
   amount: {
     type: Number,
     required: true,
+    min: 0,
+  },
+  originalAmount: {
+    type: Number,
+    required: false,
     min: 0,
   },
   platformShareAmount: {

@@ -703,6 +703,53 @@ describe('template purchase', () => {
     await runFulfilment(r.referenceId);
     expect(await CreatorEarning.countDocuments({ razorpayPaymentId: paymentId, status: 'pending' })).toBe(0);
   });
+  async function soldTemplate(templateId: string) {
+    await User.collection.insertOne({ name: 'C', email: 'creator@example.com', role: 'customer' });
+    await DynamicTemplate.collection.insertOne({ id: templateId, name: 'T', isPublic: true, isPaid: true, price: 49, createdByType: 'user', createdByEmail: 'creator@example.com' });
+    const r = await createTemplateCheckout(user, { idempotencyKey: `sold-${templateId}`, templateId, formData: {} }, 'http://x');
+    const linkId = (await Payment.findOne({ referenceId: r.referenceId }).lean<any>()).razorpay.paymentLinkId;
+    const { paymentId } = payLink(linkId);
+    await syncPaymentFromRazorpay(r.referenceId, 'reconcile');
+    await runFulfilment(r.referenceId);
+    return { referenceId: r.referenceId, paymentId };
+  }
+  it('a partial refund lowers the creator earning pro rata, from the original amount, once per refund', async () => {
+    const { referenceId, paymentId } = await soldTemplate('tplPart');
+    const { applyRefundProcessed } = await import('@/lib/payments/refunds');
+    // Paid ₹50.47 (4900 + 147 fee); creator share ₹39.20 = 3920 paise
+    await applyRefundProcessed({ id: 'rfnd_p1', payment_id: paymentId, amount: 1000 });
+    await applyRefundProcessed({ id: 'rfnd_p1', payment_id: paymentId, amount: 1000 }); // webhook retry
+    let e = await CreatorEarning.findOne({ razorpayPaymentId: paymentId }).lean<any>();
+    // round(3920 × 4047 / 5047) = 3143 paise
+    expect(e).toMatchObject({ status: 'pending', amount: 31.43, originalAmount: 39.2 });
+    await applyRefundProcessed({ id: 'rfnd_p2', payment_id: paymentId, amount: 1000 });
+    e = await CreatorEarning.findOne({ razorpayPaymentId: paymentId }).lean<any>();
+    // From the original, not the already reduced amount: round(3920 × 3047 / 5047) = 2367
+    expect(e).toMatchObject({ status: 'pending', amount: 23.67, originalAmount: 39.2 });
+    const p = await Payment.findOne({ referenceId }).lean<any>();
+    expect(p).toMatchObject({ status: 'partially_refunded', amountRefunded: 2000 });
+    expect(p.needsReview).toBeFalsy();
+    // The rest of the subtotal: full refund cancels it
+    await applyRefundProcessed({ id: 'rfnd_p3', payment_id: paymentId, amount: 2900 });
+    expect((await CreatorEarning.findOne({ razorpayPaymentId: paymentId }).lean<any>()).status).toBe('cancelled');
+  });
+  it('a partial refund of an already paid-out sale is flagged with the amount to recover', async () => {
+    const { referenceId, paymentId } = await soldTemplate('tplPartPaid');
+    await CreatorEarning.updateOne({ razorpayPaymentId: paymentId }, { $set: { status: 'paid' } });
+    const { applyRefundProcessed } = await import('@/lib/payments/refunds');
+    await applyRefundProcessed({ id: 'rfnd_pp', payment_id: paymentId, amount: 1000 });
+    const p = await Payment.findOne({ referenceId }).lean<any>();
+    expect(p.needsReview).toMatch(/recover ₹7\.77 from the creator/);
+    expect(await CreatorEarning.findOne({ razorpayPaymentId: paymentId }).lean<any>()).toMatchObject({ status: 'paid', amount: 39.2 });
+  });
+  it('a full refund also cancels an earning whose payout failed (it must not be retried)', async () => {
+    const { referenceId, paymentId } = await soldTemplate('tplFailed');
+    await CreatorEarning.updateOne({ razorpayPaymentId: paymentId }, { $set: { status: 'failed' } });
+    const { refundId, amount } = await startRefund(referenceId, { reason: 'test', actor: 'a' });
+    const { applyRefundProcessed } = await import('@/lib/payments/refunds');
+    await applyRefundProcessed({ id: refundId, payment_id: paymentId, amount });
+    expect((await CreatorEarning.findOne({ razorpayPaymentId: paymentId }).lean<any>()).status).toBe('cancelled');
+  });
   it('the creator cannot buy their own template (matched by email or user id), and uses it free', async () => {
     const creator = { id: '64b7f0c2a1e4d5f6a7b8c9d1', email: 'maker@example.com', role: 'customer', name: 'Maker' };
     await DynamicTemplate.collection.insertOne({ id: 'tplOwn', name: 'Own', isPublic: true, isPaid: true, price: 49, createdByType: 'user', createdBy: 'Maker@Example.com', createdByEmail: 'MAKER@example.com' });
