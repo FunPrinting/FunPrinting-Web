@@ -75,7 +75,6 @@ export const PRICE_KEYS: PriceKey[] = [
 ];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const sectionOf = (key: PriceKey) => key.split('.')[0] as ServiceSection;
 
 /** The rate a customer pays today for this price (quote fallbacks included); '' if the saved value is invalid. */
 function currentPrice(p: PartnerPricing, key: PriceKey): string {
