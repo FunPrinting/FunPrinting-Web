@@ -137,7 +137,7 @@ function Result({ id }: { id: string }) {
         <Card>
           <CardHeader>
             <span className="grid size-10 place-items-center rounded-full bg-accent text-accent-foreground"><Loader2 className="size-5 animate-spin" aria-hidden /></span>
-            <CardTitle className="mt-2 text-xl">Creating your document</CardTitle>
+            <CardTitle role="heading" aria-level={1} className="mt-2 text-xl">Creating your document</CardTitle>
             <CardDescription>{state.step}… this usually takes under a minute. You can keep this page open.</CardDescription>
           </CardHeader>
           <CardContent>
@@ -150,7 +150,7 @@ function Result({ id }: { id: string }) {
         <Card>
           <CardHeader>
             <span className="grid size-10 place-items-center rounded-full bg-success/10 text-success"><CheckCircle2 className="size-5" aria-hidden /></span>
-            <CardTitle className="mt-2 text-xl">Your document is ready</CardTitle>
+            <CardTitle role="heading" aria-level={1} className="mt-2 text-xl">Your document is ready</CardTitle>
             <CardDescription>{meta.name}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -172,7 +172,7 @@ function Result({ id }: { id: string }) {
       ) : state.kind === 'sign-in' ? (
         <Card>
           <CardHeader>
-            <CardTitle className="text-xl">Sign in to continue</CardTitle>
+            <CardTitle role="heading" aria-level={1} className="text-xl">Sign in to continue</CardTitle>
             <CardDescription>Your answers are saved. Sign in and we’ll create the document straight away.</CardDescription>
           </CardHeader>
           <CardFooter><Button asChild><Link href={`/auth/signin?callbackUrl=${encodeURIComponent(`/templates/fill/${id}/loading`)}`}>Sign in</Link></Button></CardFooter>
@@ -181,7 +181,7 @@ function Result({ id }: { id: string }) {
         <Card>
           <CardHeader>
             <CircleAlert className="size-8 text-muted-foreground" aria-hidden />
-            <CardTitle className="mt-2 text-xl">Nothing to create here</CardTitle>
+            <CardTitle role="heading" aria-level={1} className="mt-2 text-xl">Nothing to create here</CardTitle>
             <CardDescription>This page needs the details you filled in, and they’re no longer saved. Start again from the template. If you already paid, open the payment from My orders or your email.</CardDescription>
           </CardHeader>
           <CardFooter className="gap-2"><Button asChild><Link href={`/templates/fill/${id}`}>Fill in the template</Link></Button></CardFooter>
@@ -190,7 +190,7 @@ function Result({ id }: { id: string }) {
         <Card>
           <CardHeader>
             <CircleAlert className="size-8 text-destructive" aria-hidden />
-            <CardTitle className="mt-2 text-xl">We couldn’t create your document</CardTitle>
+            <CardTitle role="heading" aria-level={1} className="mt-2 text-xl">We couldn’t create your document</CardTitle>
             <CardDescription role="alert">{state.message}</CardDescription>
           </CardHeader>
           <CardFooter className="gap-2">
