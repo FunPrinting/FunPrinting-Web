@@ -1,7 +1,6 @@
 import 'server-only';
 import crypto from 'crypto';
 import connectDB from '@/lib/mongodb';
-import Partner from '@/models/Partner';
 import { authKv } from '@/lib/authKv';
 import { CustomerAuthError, issueCustomerSession } from '@/lib/customerAuth/service';
 import { DeviceAuthError, issuePartnerSession, type TokenPair } from '@/lib/partnerAuth/service';
