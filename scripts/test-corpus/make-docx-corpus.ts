@@ -53,7 +53,8 @@ for (const id of ['c01-plain', 'c02-split-runs', 'c04-tables', 'c05-headers-note
   const odt = lo(src, 'odt', 'odt');
   const file = path.join(out, 'source', `lo-${id}.docx`);
   fs.copyFileSync(lo(odt, 'docx:MS Word 2007 XML', 'docx'), file);
-  const { build: _b, ...meta } = c;
+  const meta: Omit<CorpusCase, 'build'> & { build?: unknown } = { ...c };
+  delete meta.build;
   if (id === 'c06-textbox') {
     // LibreOffice writes the VML fallback from its own copy of the box, and turns the VML-only box into DrawingML
     meta.expect = meta.expect!.filter((t) => !t.includes('(fallback)'));
