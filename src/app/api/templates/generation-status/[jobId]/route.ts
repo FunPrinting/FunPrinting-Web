@@ -3,6 +3,12 @@ import { jobStore } from '@/lib/jobStore';
 import { getCustomerUser } from '@/lib/authz';
 
 /**
+ * generate-fill-pdf converts within its maxDuration (300 s). A job still "processing"
+ * well after that was cut off (the function timed out or crashed) and never finishes.
+ */
+const STALE_PROCESSING_MS = 6 * 60_000;
+
+/**
  * GET /api/templates/generation-status/[jobId]
  * Status of a template PDF conversion started by generate-fill-pdf. Jobs are kept
  * for an hour. A job is visible only to the user who started it.
@@ -22,6 +28,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       if (!user || user.id !== job.userId) {
         return NextResponse.json({ success: false, error: 'Job not found' }, { status: 404 });
       }
+    }
+
+    if (job.status === 'processing' && Date.now() - job.createdAt > STALE_PROCESSING_MS) {
+      return NextResponse.json({ success: true, status: 'failed', progress: 50, wordUrl: job.wordUrl, error: 'PDF conversion did not finish. You can still download the Word document.' });
     }
 
     let progress = 50;
