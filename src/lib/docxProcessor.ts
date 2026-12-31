@@ -271,7 +271,8 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
  * @returns Object - Form schema for dynamic form generation
  */
 export function generateFormSchema(placeholders: string[]): Record<string, any> {
-  const schema: Record<string, any> = {};
+  // No prototype, so a field named "__proto__" is an ordinary key instead of being dropped
+  const schema: Record<string, any> = Object.create(null);
 
   placeholders.forEach((placeholder) => {
     const defaultPlaceholder = `Enter ${placeholder}`;
