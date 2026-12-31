@@ -41,7 +41,7 @@ function sampleValue(name: string): string {
 
 const parseErrors = (xml: string): string[] => {
   const errors: string[] = [];
-  new DOMParser({ onError: (level: string, msg: string) => void (level !== 'warning' && errors.push(msg)) }).parseFromString(xml, 'text/xml');
+  new DOMParser({ errorHandler: { warning: () => undefined, error: (m: string) => void errors.push(m), fatalError: (m: string) => void errors.push(m) } }).parseFromString(xml, 'text/xml');
   return errors;
 };
 
