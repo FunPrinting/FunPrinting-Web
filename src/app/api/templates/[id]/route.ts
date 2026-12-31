@@ -6,6 +6,7 @@ import { getCustomerUser } from '@/lib/authz';
 import { getCurrentUser, canViewTemplate, canEditTemplate, canDeleteTemplate, isAdminUser } from '@/lib/templateAuth';
 import { generateFormSchema } from '@/lib/docxProcessor';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
+import { formSchemaSchema, placeholdersSchema } from '@/lib/documents/templates';
 
 // GET: Get template details (if public or owned by user)
 export async function GET(
@@ -145,6 +146,11 @@ export async function PUT(
     if (category !== undefined && !TEMPLATE_CATEGORIES.some((c) => c.value === category)) {
       return NextResponse.json({ success: false, error: 'Choose a valid category.' }, { status: 400 });
     }
+    const parsedPlaceholders = placeholders === undefined ? null : placeholdersSchema.safeParse(placeholders);
+    const parsedFormSchema = formSchema === undefined ? null : formSchemaSchema.safeParse(formSchema);
+    if ((parsedPlaceholders && !parsedPlaceholders.success) || (parsedFormSchema && !parsedFormSchema.success)) {
+      return NextResponse.json({ success: false, error: 'The fields are not in the expected format.' }, { status: 400 });
+    }
     // Price rules apply only when the request changes the price or paid flag,
     // so an admin can still toggle visibility on an old template with odd data
     const changesMoney = isPaid !== undefined || price !== undefined;
@@ -173,8 +179,8 @@ export async function PUT(
     if (name !== undefined) template.name = name.trim();
     if (description !== undefined) template.description = description.trim();
     if (category !== undefined) template.category = category;
-    if (placeholders !== undefined) template.placeholders = placeholders;
-    if (formSchema !== undefined) template.formSchema = formSchema;
+    if (parsedPlaceholders?.success) template.placeholders = parsedPlaceholders.data;
+    if (parsedFormSchema?.success) template.formSchema = parsedFormSchema.data;
     if (isPublic !== undefined) template.isPublic = !!isPublic;
     if (changesMoney) {
       template.isPaid = nextPaid;
