@@ -94,8 +94,11 @@ export async function POST(
       );
     }
 
-    // Extract placeholders from new file
-    const placeholders = await extractPlaceholders(docxBuffer);
+    // Extract placeholders from new file (fails when it is not really a Word document)
+    const placeholders = await extractPlaceholders(docxBuffer).catch(() => null);
+    if (!placeholders) {
+      return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
+    }
     const schemaObject = generateFormSchema(placeholders);
     const formSchema = Object.entries(schemaObject).map(([key, value]) => ({
       key,
@@ -148,11 +151,7 @@ export async function POST(
     }
     console.error('❌ Error updating template file:', error);
     return NextResponse.json(
-      { 
-        success: false, 
-        error: 'Failed to update template file',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      },
+      { success: false, error: 'Failed to update template file' },
       { status: 500 }
     );
   }
