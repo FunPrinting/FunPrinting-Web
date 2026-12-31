@@ -12,16 +12,88 @@ function assertPartSizes(zip: PizZip, paths: string[]): void {
   for (const path of paths) {
     const data = (zip.files[path] as unknown as { _data?: { uncompressedSize?: number; compressionMethod?: string; getCompressedContent?: () => Uint8Array } })._data;
     if (!data || typeof data.getCompressedContent !== 'function') continue; // added in memory, not read from a file
-    if ((data.uncompressedSize ?? 0) > MAX_XML_PART_BYTES) throw new Error('Document is too large to process');
+    if ((data.uncompressedSize ?? 0) > MAX_XML_PART_BYTES) throw new DocxFileError('Document is too large to process');
     if (data.compressionMethod === '\x08\x00') {
       try {
         inflateRawSync(data.getCompressedContent(), { maxOutputLength: MAX_XML_PART_BYTES });
       } catch (error) {
-        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new Error('Document is too large to process');
-        throw new Error('Corrupted DOCX file');
+        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new DocxFileError('Document is too large to process');
+        throw new DocxFileError(DAMAGED_DOCX);
       }
     }
   }
+}
+
+/** A file that cannot be used as a .docx template. The message is meant for the user. */
+export class DocxFileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DocxFileError';
+  }
+}
+
+const CFB_MAGIC = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+
+/**
+ * Why a file is not a .docx, in words for the user, or null when it is a zip. Word 97-2003
+ * files and password-protected .docx files are both OLE compound files (not zips); the
+ * encrypted kind holds an "EncryptedPackage" stream.
+ */
+export function notDocxReason(buf: Buffer): string | null {
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b) return null;
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(CFB_MAGIC)) {
+    if (buf.includes(Buffer.from('EncryptedPackage', 'utf16le'))) {
+      return 'This Word file is password-protected. Remove the password in Word (File > Info > Protect Document), save it, and upload it again.';
+    }
+    if (buf.includes(Buffer.from('WordDocument', 'utf16le'))) {
+      return 'This is an old Word 97-2003 (.doc) file. Open it in Word, save it as a Word Document (.docx), and upload that file.';
+    }
+  }
+  return 'This file is not a Word document (.docx).';
+}
+
+const DAMAGED_DOCX = 'This .docx file is damaged or incomplete. Open it in Word, save it again, and upload the new file.';
+
+/** Opens a .docx, with a user-facing DocxFileError for anything that is not a readable one. */
+function openDocx(buf: Buffer): PizZip {
+  if (!buf || buf.length === 0) throw new DocxFileError('The file is empty.');
+  const reason = notDocxReason(buf);
+  if (reason) throw new DocxFileError(reason);
+  let zip: PizZip;
+  try {
+    zip = new PizZip(buf);
+  } catch {
+    throw new DocxFileError(DAMAGED_DOCX);
+  }
+  if (!zip.file('word/document.xml')) throw new DocxFileError('This file is not a Word document (.docx).');
+  return zip;
+}
+
+const DOCX_MAIN_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+
+/**
+ * Word refuses to open a .docx whose main part is declared as a macro document (.docm) or a
+ * template (.dotx/.dotm), which is what a renamed file is. Declares it as a document and drops
+ * the macros, which a filled customer document should not carry anyway.
+ */
+function makePlainDocx(zip: PizZip): void {
+  const types = zip.file('[Content_Types].xml')?.asText();
+  if (!types) return;
+  let next = types.replace(
+    /application\/vnd\.(?:ms-word\.document\.macroEnabled|ms-word\.template\.macroEnabledTemplate|openxmlformats-officedocument\.wordprocessingml\.template)\.main\+xml/g,
+    DOCX_MAIN_TYPE
+  );
+  const macroParts = Object.keys(zip.files).filter((f) => /^word\/(?:vbaProject\.bin|vbaData\.xml|_rels\/vbaProject\.bin\.rels)$/.test(f));
+  if (macroParts.length) {
+    for (const f of macroParts) {
+      zip.remove(f);
+      next = next.replace(new RegExp(`<Override[^>]*PartName="/${f.replace(/[.]/g, '\\.')}"[^>]*/>`, 'g'), '');
+    }
+    const relsPath = 'word/_rels/document.xml.rels';
+    const rels = zip.file(relsPath)?.asText();
+    if (rels) zip.file(relsPath, rels.replace(/<Relationship[^>]*Type="[^"]*\/vbaProject"[^>]*\/>/g, ''));
+  }
+  if (next !== types) zip.file('[Content_Types].xml', next);
 }
 
 /**
@@ -215,22 +287,13 @@ function getTargetXmlPaths(zip: PizZip): string[] {
  * double-braces (such as React JSX `style={{ ... }}` in lab manuals) untouched.
  */
 export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, unknown>): Promise<Buffer> {
-  if (!docxBuffer || docxBuffer.length === 0) {
-    throw new Error('Invalid DOCX buffer: buffer is empty or null');
-  }
-  if (docxBuffer.length < 4 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
-    throw new Error('Invalid DOCX file: file does not appear to be a valid ZIP/DOCX file');
-  }
-
+  const zip = openDocx(docxBuffer);
   const cleanData = sanitizeFormData(data || {});
   const lookup = buildDataLookup(cleanData);
 
-  const zip = new PizZip(docxBuffer);
   const targetPaths = getTargetXmlPaths(zip);
-  if (!zip.file('word/document.xml')) {
-    throw new Error('Document XML not found in DOCX file');
-  }
   assertPartSizes(zip, targetPaths);
+  makePlainDocx(zip);
 
   for (const xmlPath of targetPaths) {
     const file = zip.file(xmlPath);
@@ -278,11 +341,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
  */
 export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]> {
   try {
-    const zip = new PizZip(docxBuffer);
-    if (!zip.file('word/document.xml')) {
-      throw new Error('Document XML not found in DOCX file');
-    }
-
+    const zip = openDocx(docxBuffer);
     assertPartSizes(zip, getTargetXmlPaths(zip));
 
     const found = new Set<string>();
@@ -313,6 +372,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
 
     return Array.from(found);
   } catch (error) {
+    if (error instanceof DocxFileError) throw error;
     console.error('Error extracting placeholders:', error);
     throw new Error('Failed to extract placeholders from DOCX');
   }

@@ -80,3 +80,16 @@ describe('POST /api/extract-placeholders', () => {
     expect(await call('c10j-textbox-split-xml-space')).toContain('Spaced Name');
   });
 });
+describe('POST /api/upload-raw-file', () => {
+  it('says why a .doc or a password-protected file cannot be used', async () => {
+    const { POST } = await import('@/app/api/upload-raw-file/route');
+    const { corpusCases } = await import('../../../../scripts/test-corpus/cases');
+    const upload = async (id: string) => {
+      const buf = await corpusCases.find((c) => c.id === id)!.build();
+      const res = await POST(new NextRequest('http://x/api/upload-raw-file', { method: 'POST', body: JSON.stringify({ fileName: 'form.docx', fileBuffer: buf.toString('base64') }) }));
+      return { status: res.status, error: (await res.json()).error as string };
+    };
+    expect(await upload('c10e-doc-word97')).toEqual({ status: 400, error: expect.stringMatching(/Word 97-2003 \(\.doc\).*save it as a Word Document \(\.docx\)/) });
+    expect(await upload('c10f-encrypted')).toEqual({ status: 400, error: expect.stringMatching(/password-protected/) });
+  });
+});

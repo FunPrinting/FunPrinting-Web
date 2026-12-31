@@ -4,7 +4,7 @@ import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
 import { getCurrentUser, canEditTemplate, isAdminUser } from '@/lib/templateAuth';
 import { uploadFile } from '@/lib/storage';
-import { extractPlaceholders, generateFormSchema } from '@/lib/docxProcessor';
+import { DocxFileError, extractPlaceholders, generateFormSchema, notDocxReason } from '@/lib/docxProcessor';
 import { fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
 import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
 import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
@@ -67,9 +67,8 @@ export async function POST(
         return NextResponse.json({ success: false, error: 'No fileUrl provided' }, { status: 400 });
       }
       docxBuffer = (await fetchTrustedFile(body.fileUrl, { maxBytes: TEMPLATE_MAX_BYTES })).buffer;
-      if (docxBuffer.length < 4 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
-        return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
-      }
+      const notDocx = notDocxReason(docxBuffer);
+      if (notDocx) return NextResponse.json({ success: false, error: notDocx }, { status: 400 });
       wordUrl = body.fileUrl;
     } else {
       // Get file from form data
@@ -88,9 +87,8 @@ export async function POST(
 
       const bytes = await file.arrayBuffer();
       docxBuffer = Buffer.from(bytes);
-      if (docxBuffer.length < 4 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
-        return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
-      }
+      const notDocx = notDocxReason(docxBuffer);
+      if (notDocx) return NextResponse.json({ success: false, error: notDocx }, { status: 400 });
       wordUrl = await uploadFile(
         docxBuffer,
         `templates/word/${templateId}`,
@@ -99,9 +97,9 @@ export async function POST(
     }
 
     // Extract placeholders from new file (fails when it is not really a Word document)
-    const placeholders = await extractPlaceholders(docxBuffer).catch(() => null);
-    if (!placeholders) {
-      return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
+    const placeholders = await extractPlaceholders(docxBuffer).catch((e: unknown) => (e instanceof DocxFileError ? e : null));
+    if (!placeholders || placeholders instanceof DocxFileError) {
+      return NextResponse.json({ success: false, error: placeholders?.message ?? 'That file is not a valid .docx document' }, { status: 400 });
     }
     const schemaObject = generateFormSchema(placeholders);
     const formSchema = Object.entries(schemaObject).map(([key, value]) => ({

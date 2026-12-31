@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/authz';
 import { decodeBase64File, fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
 import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
-import { extractPlaceholders } from '@/lib/docxProcessor';
+import { DocxFileError, extractPlaceholders } from '@/lib/docxProcessor';
 
 export const runtime = 'nodejs';
 
@@ -26,6 +26,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, placeholders, count: placeholders.length });
   } catch (error) {
     if (error instanceof FileFetchError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    if (error instanceof DocxFileError) return NextResponse.json({ success: false, error: error.message }, { status: 422 });
     return NextResponse.json({ success: false, error: 'Failed to extract placeholders from document' }, { status: 422 });
   }
 }
