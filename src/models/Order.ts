@@ -11,6 +11,8 @@ export interface IOrder {
   };
   /** User._id of the signed-in account that placed the order. Missing on older orders. */
   userId?: string;
+  /** The customer deleted their account: personal data was removed (docs/ACCOUNT_DELETION.md). */
+  deletedUser?: boolean;
   /** Email the customer typed at checkout, when it differs from the account email. */
   contactEmail?: string;
   orderType: 'file' | 'template';
@@ -196,6 +198,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
     email: { type: String, required: true },
   },
   userId: { type: String, required: false },
+  deletedUser: { type: Boolean },
   contactEmail: { type: String, required: false },
   orderType: {
     type: String,

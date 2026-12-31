@@ -204,6 +204,9 @@ export function getAuthOptions(host?: string | null): NextAuthOptions {
           const isValidHex = /^[0-9a-fA-F]{24}$/.test(token.id as string);
           if (token.id && isValidHex) {
             dbUser = await User.findById(token.id);
+            // The account was deleted (or deactivated) since sign-in: end this session
+            // (an empty token has no email, so getSessionUser treats it as signed out)
+            if (!user && (!dbUser || dbUser.isActive === false)) return {} as typeof token;
           } else if (token.email) {
             dbUser = await User.findOne({ email: token.email });
             if (dbUser) token.id = dbUser._id.toString(); // Self-heal

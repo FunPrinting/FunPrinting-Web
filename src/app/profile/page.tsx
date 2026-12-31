@@ -9,6 +9,7 @@ import { BadgeCheck, CheckCircle2, CircleAlert, Download, Loader2, Upload } from
 import { useAuth } from '@/hooks/useAuth';
 import { usePwaInstall } from '@/hooks/usePwaInstall';
 import { InstallAppModal } from '@/components/InstallAppModal';
+import { DeleteAccountCard } from '@/components/account/DeleteAccountCard';
 import { BORDER_COLORS, BORDER_STYLES, BORDER_WIDTHS, borderCss, DEFAULT_BORDER, type BorderPreference } from '@/lib/templateBorders';
 import { PhoneNotice } from '@/components/PhoneNotice';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -270,6 +271,7 @@ export default function ProfilePage() {
         </CardContent>
       </Card>
 
+      <DeleteAccountCard />
       <InstallAppModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}

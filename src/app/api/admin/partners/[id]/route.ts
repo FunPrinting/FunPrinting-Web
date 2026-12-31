@@ -61,7 +61,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     // Approval or deactivation ends "waiting for approval" (pendingApproval lets a new shop
     // sign in to finish setup; a deactivated shop must not)
     const unset = parsed.data.isActive !== undefined ? { $unset: { pendingApproval: '' } } : {};
-    const partner = await Partner.findByIdAndUpdate(id, { $set: update, ...unset }, { returnDocument: 'after' });
+    // A shop deleted by its owner (docs/ACCOUNT_DELETION.md) is final
+    const partner = await Partner.findOneAndUpdate({ _id: id, deletedAt: { $exists: false } }, { $set: update, ...unset }, { returnDocument: 'after' });
+    if (!partner && (await Partner.exists({ _id: id }))) {
+      return NextResponse.json({ success: false, error: 'This shop was deleted by its owner and cannot be changed.' }, { status: 409 });
+    }
     if (!partner) {
       return NextResponse.json({ success: false, error: 'Partner not found' }, { status: 404 });
     }
