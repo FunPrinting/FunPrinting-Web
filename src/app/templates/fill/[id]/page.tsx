@@ -38,6 +38,8 @@ interface Template {
   isPaid: boolean;
   price: number;
   allowFreeDownload: boolean;
+  /** Signed-in creator (or admin): no payment needed. */
+  isOwner?: boolean;
 }
 
 const inputType = (t: string) => (['email', 'tel', 'date', 'number'].includes(t) ? t : 'text');
@@ -56,6 +58,8 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
   const [authOpen, setAuthOpen] = useState(false);
 
   useEffect(() => {
+    // Wait for the session: whether the caller made the template (free for them) depends on it
+    if (status === 'loading') return;
     fetch(`/api/templates/${encodeURIComponent(id)}`)
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
@@ -66,13 +70,15 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
         setTemplate({ ...t, formSchema: fields });
         // Answers saved before a Google sign-in redirect come back with the page
         const saved = readPending(id);
-        setValues(Object.fromEntries(fields.map((f) => [f.key, (!saved?.paymentRef && saved?.formData?.[f.key]) || ''])));
+        // Keep what was typed when the template is reloaded after signing in
+        setValues((prev) => (Object.keys(prev).length ? prev : Object.fromEntries(fields.map((f) => [f.key, (!saved?.paymentRef && saved?.formData?.[f.key]) || '']))));
       })
       .catch((e) => setProblem(e instanceof Error ? e.message : 'We couldn’t load this template.'));
-  }, [id]);
+  }, [id, status]);
 
   const missing = useMemo(() => (template?.formSchema ?? []).filter((f) => f.required && !values[f.key]?.trim()), [template, values]);
-  const paid = Boolean(template?.isPaid && template.price > 0);
+  const ownerFree = Boolean(template?.isOwner && template.isPaid && template.price > 0);
+  const paid = Boolean(template?.isPaid && template.price > 0 && !template.isOwner);
   const totals = paid ? withProcessingFee(Math.round(template!.price * 100)) : null;
 
   if (problem) {
@@ -123,6 +129,7 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
         </div>
         <div className="flex gap-1.5"><Badge variant="secondary">{categoryLabel(template.category)}</Badge><Badge variant={paid ? 'default' : 'outline'}>{priceLabel(template)}</Badge></div>
       </div>
+      {ownerFree ? <p className="mt-3 text-sm text-muted-foreground">Free for you as the creator.</p> : null}
 
       {review ? (
         <Card className="mt-8">

@@ -75,6 +75,7 @@ import User from '@/models/User';
 import { POST as generate } from '@/app/api/templates/generate-fill-pdf/route';
 import { GET as status } from '@/app/api/templates/generation-status/[jobId]/route';
 import { POST as downloadFilled } from '@/app/api/templates/download-filled/route';
+import { GET as getTemplate } from '@/app/api/templates/[id]/route';
 
 function docx(body: string): Buffer {
   const zip = new PizZip();
@@ -158,6 +159,17 @@ describe('generate-fill-pdf + generation-status', () => {
     expect(mocks.uploads).toHaveLength(0);
   });
 
+  it('lets the creator fill their own paid template without paying, and tells the fill page', async () => {
+    const templateId = await makeTemplate({ isPaid: true, price: 49, createdByUserId: alice.id, createdByEmail: alice.email });
+    const res = await generate(post('/api/templates/generate-fill-pdf', { templateId, formData: { 'Full Name': 'Alice' } }));
+    expect(res.status).toBe(200);
+    expect(mocks.uploads[0].text).toContain('Name: Alice');
+    const meta = async () => (await (await getTemplate(get(`/api/templates/${templateId}`), { params: Promise.resolve({ id: templateId }) })).json()).template;
+    expect((await meta()).isOwner).toBe(true);
+    mocks.session = { user: bob };
+    expect((await meta()).isOwner).toBe(false);
+    expect((await generate(post('/api/templates/generate-fill-pdf', { templateId, formData: { 'Full Name': 'Bob' } }))).status).toBe(402);
+  });
   it('refuses oversized form data', async () => {
     const templateId = await makeTemplate();
     const res = await generate(post('/api/templates/generate-fill-pdf', { templateId, formData: { 'Full Name': 'x'.repeat(200_000) } }));
