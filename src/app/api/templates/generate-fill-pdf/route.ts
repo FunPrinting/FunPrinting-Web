@@ -9,7 +9,7 @@ import { checkTemplateAccess, releaseTemplateGeneration, type TemplateAccess } f
 import { withRequestLogger, logger } from '@/lib/logger';
 import { docxToPdf, ConversionError } from '@/lib/documents/convert';
 import { FileFetchError } from '@/lib/documents/fileUrls';
-import { loadTemplateDocx, TemplateError } from '@/lib/documents/templates';
+import { formDataTooLarge, loadTemplateDocx, TemplateError } from '@/lib/documents/templates';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -46,6 +46,9 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
     const { templateId, paymentRef } = body;
+    if (formDataTooLarge(body.formData)) {
+      return NextResponse.json({ success: false, error: 'The details are too long.' }, { status: 413 });
+    }
     const access = await checkTemplateAccess(templateId, body.formData, paymentRef, user);
     if (access instanceof NextResponse) return access;
     counted = access;

@@ -4,7 +4,7 @@ import { fillDocxTemplate } from '@/lib/docxProcessor';
 import { uploadFile } from '@/lib/storage';
 import { withRequestLogger } from '@/lib/logger';
 import { decodeBase64File, fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
-import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
+import { formDataTooLarge, TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
 
 export const runtime = 'nodejs';
 
@@ -23,6 +23,9 @@ export async function POST(request: NextRequest) {
     }
     if (!formData || typeof formData !== 'object' || Object.keys(formData).length === 0) {
       return NextResponse.json({ success: false, error: 'No form data provided' }, { status: 400 });
+    }
+    if (formDataTooLarge(formData)) {
+      return NextResponse.json({ success: false, error: 'The details are too long.' }, { status: 413 });
     }
     const buffer = fileUrl ? (await fetchTrustedFile(fileUrl, { maxBytes: TEMPLATE_MAX_BYTES })).buffer : decodeBase64File(docxBuffer, TEMPLATE_MAX_BYTES);
     const filled = await fillDocxTemplate(buffer, formData);

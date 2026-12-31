@@ -4,6 +4,17 @@ import DynamicTemplate from '@/models/DynamicTemplate';
 import { fetchTrustedFile } from './fileUrls';
 
 export const TEMPLATE_MAX_BYTES = 20 * 1024 * 1024;
+/** Same cap as a paid template checkout (src/lib/payments/templateCheckout.ts). */
+export const FORM_DATA_MAX_BYTES = 50 * 1024;
+
+/** True when filled-in answers are over FORM_DATA_MAX_BYTES (keeps huge values away from the converters). */
+export function formDataTooLarge(formData: unknown): boolean {
+  try {
+    return Buffer.byteLength(JSON.stringify(formData ?? {})) > FORM_DATA_MAX_BYTES;
+  } catch {
+    return true;
+  }
+}
 
 export class TemplateError extends Error {
   constructor(
