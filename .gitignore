@@ -50,3 +50,6 @@ next-env.d.ts
 
 # MapLibre worker (copied by scripts/copy-maplibre-worker.mjs)
 /public/vendor/
+
+# Generated .docx corpus (scripts/test-corpus/make-docx-corpus.ts)
+/scripts/test-corpus/out/

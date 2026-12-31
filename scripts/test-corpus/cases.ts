@@ -115,7 +115,7 @@ export function makePng(width: number, height: number, noise = false): Buffer {
     for (let x = 0; x < width; x++) {
       const i = row + 1 + x * 3;
       if (noise) {
-        seed = (seed * 1103515245 + 12345) >>> 0;
+        seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
         raw[i] = seed >>> 24;
         raw[i + 1] = (seed >>> 16) & 0xff;
         raw[i + 2] = (seed >>> 8) & 0xff;
@@ -266,8 +266,12 @@ export const corpusCases: CorpusCase[] = [
           ],
         })
       );
+      // An endnote needs a reference in the body, or Word and LibreOffice drop it
+      const zip = new PizZip(buf);
+      const xml = zip.file('word/document.xml')!.asText();
+      zip.file('word/document.xml', xml.replace('<w:t xml:space="preserve">Page two</w:t></w:r>', '<w:t xml:space="preserve">Page two</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r>'));
       return addPart(
-        buf,
+        zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' }),
         'endnotes.xml',
         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:endnotes ${W_NS}><w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote><w:endnote w:id="1"><w:p><w:r><w:t>Endnote: {{Endnote Text}}</w:t></w:r></w:p></w:endnote></w:endnotes>`,
         'http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes',
