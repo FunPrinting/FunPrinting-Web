@@ -163,6 +163,12 @@ describe('docxProcessor (Full Run-Aware XML Pipeline)', () => {
     expect(placeholders).toEqual(['Name', 'Assistant Professor', 'RollNo']);
   });
 
+  it('handles placeholders after a text box nested inside the same paragraph', async () => {
+    const docXml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{A}}</w:t></w:r><w:r><w:txbxContent><w:p><w:r><w:t>{{B}}</w:t></w:r></w:p></w:txbxContent></w:r><w:r><w:t>{{C}}</w:t></w:r></w:p></w:body></w:document>`;
+    expect(await extractPlaceholders(makeDocx(docXml))).toEqual(['A', 'B', 'C']);
+    const text = readPlainText(await fillDocxTemplate(makeDocx(docXml), { A: '1', B: '2', C: '3' }));
+    expect(text).toBe('123');
+  });
   it('rejects empty or non-ZIP buffers', async () => {
     await expect(fillDocxTemplate(Buffer.alloc(0), { Name: 'A' })).rejects.toThrow(/empty/);
     await expect(fillDocxTemplate(Buffer.from('not a docx'), { Name: 'A' })).rejects.toThrow(/valid ZIP\/DOCX/);

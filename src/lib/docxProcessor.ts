@@ -171,6 +171,15 @@ function replaceParagraphRuns(
   return output;
 }
 
+/**
+ * The text of a story split at every paragraph start and end tag. A text box is a paragraph
+ * nested inside another, so matching whole `<w:p>…</w:p>` stopped at the inner `</w:p>` and
+ * skipped the rest of the outer paragraph. Segments never cross a paragraph boundary.
+ */
+function paragraphSegments(xml: string): string[] {
+  return xml.split(/(<w:p(?:\s[^>]*)?>|<\/w:p>)/);
+}
+
 /** Collect all WordprocessingML story XML paths (body, headers, footers, notes). */
 function getTargetXmlPaths(zip: PizZip): string[] {
   return Object.keys(zip.files).filter(
@@ -214,7 +223,8 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
     let xmlContent = file.asText();
     if (!xmlContent.includes('{')) continue;
 
-    xmlContent = xmlContent.replace(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g, (pXml) =>
+    // Odd indexes are the paragraph tags themselves
+    xmlContent = paragraphSegments(xmlContent).map((pXml, i) => i % 2 === 1 ? pXml :
       replaceParagraphRuns(pXml, (paragraphText) => {
         if (!paragraphText.includes('{{')) return null;
         const replacements: SpanReplacement[] = [];
@@ -239,7 +249,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
         }
         return replacements;
       })
-    );
+    ).join('');
 
     zip.file(xmlPath, xmlContent);
   }
@@ -267,7 +277,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
       const file = zip.file(xmlPath);
       if (!file) continue;
       const xmlContent = file.asText();
-      const paragraphs = xmlContent.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) || [];
+      const paragraphs = paragraphSegments(xmlContent).filter((_, i) => i % 2 === 0);
       for (const pXml of paragraphs) {
         const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
         let paragraphText = '';
