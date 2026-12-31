@@ -226,6 +226,8 @@ async function notifyAdmin(p: IPayment) {
 async function createCreatorEarning(p: IPayment) {
   const creatorUserId = p.template?.creatorUserId;
   if (!creatorUserId || !p.amounts.creatorShare) return;
+  // Refunded (even partly) before this ran: the creator is not paid for it, as in applyRefundProcessed
+  if ((p.amountRefunded ?? 0) > 0) return;
   if (await CreatorEarning.exists({ razorpayPaymentId: p.razorpay.paymentId })) return;
   await CreatorEarning.create({
     creatorUserId,
