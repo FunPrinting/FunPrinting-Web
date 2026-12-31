@@ -4,7 +4,8 @@ import { fillDocxTemplate } from '@/lib/docxProcessor';
 import { uploadFile } from '@/lib/storage';
 import { jobStore } from '@/lib/jobStore';
 import { generationRateLimit, getClientIdentifier, checkRateLimit } from '@/lib/ratelimit';
-import { requireUser } from '@/lib/authz';
+import { isAdminSession, requireUser } from '@/lib/authz';
+import { canViewTemplate } from '@/lib/templateAuth';
 import { checkTemplateAccess, releaseTemplateGeneration, type TemplateAccess } from '@/lib/payments/templateAccess';
 import { withRequestLogger, logger } from '@/lib/logger';
 import { docxToPdf, ConversionError } from '@/lib/documents/convert';
@@ -48,6 +49,10 @@ export async function POST(request: NextRequest) {
     const { templateId, paymentRef } = body;
     if (formDataTooLarge(body.formData)) {
       return NextResponse.json({ success: false, error: 'The details are too long.' }, { status: 413 });
+    }
+    // A private template can only be filled by its owner (or an admin), as on GET /api/templates/[id]
+    if (typeof templateId === 'string' && templateId && !(await canViewTemplate(templateId, user.id, isAdminSession(user)))) {
+      return NextResponse.json({ success: false, error: 'Template not found' }, { status: 404 });
     }
     const access = await checkTemplateAccess(templateId, body.formData, paymentRef, user);
     if (access instanceof NextResponse) return access;
