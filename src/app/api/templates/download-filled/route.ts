@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/authz';
+import { checkRateLimit, generationRateLimit, getClientIdentifier } from '@/lib/ratelimit';
 import { fillDocxTemplate } from '@/lib/docxProcessor';
 import { uploadFile } from '@/lib/storage';
 import { withRequestLogger } from '@/lib/logger';
@@ -13,6 +14,9 @@ export const runtime = 'nodejs';
  * Fills a Word file the user is building a template from (preview download).
  */
 export async function POST(request: NextRequest) {
+  // Each call fills a document and stores it, like generate-fill-pdf
+  const limited = await checkRateLimit(generationRateLimit, getClientIdentifier(request));
+  if (limited) return limited;
   const user = await requireUser(request);
   if (user instanceof NextResponse) return user;
   const log = withRequestLogger(request, { userId: user.id });
