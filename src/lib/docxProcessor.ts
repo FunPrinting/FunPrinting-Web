@@ -1,4 +1,28 @@
+import { inflateRawSync } from 'node:zlib';
 import PizZip from 'pizzip';
+
+/** Largest XML part we expand. Real documents are a few MB; a 20 MB zip bomb could expand to gigabytes. */
+const MAX_XML_PART_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Throws if a part would expand beyond MAX_XML_PART_BYTES. PizZip trusts the size in the zip
+ * header and inflates without a limit, so the compressed data is test-inflated with a cap first.
+ */
+function assertPartSizes(zip: PizZip, paths: string[]): void {
+  for (const path of paths) {
+    const data = (zip.files[path] as unknown as { _data?: { uncompressedSize?: number; compressionMethod?: string; getCompressedContent?: () => Uint8Array } })._data;
+    if (!data || typeof data.getCompressedContent !== 'function') continue; // added in memory, not read from a file
+    if ((data.uncompressedSize ?? 0) > MAX_XML_PART_BYTES) throw new Error('Document is too large to process');
+    if (data.compressionMethod === '\x08\x00') {
+      try {
+        inflateRawSync(data.getCompressedContent(), { maxOutputLength: MAX_XML_PART_BYTES });
+      } catch (error) {
+        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new Error('Document is too large to process');
+        throw new Error('Corrupted DOCX file');
+      }
+    }
+  }
+}
 
 /**
  * Sanitize a form value before inserting into DOCX template.
@@ -182,6 +206,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
   if (!zip.file('word/document.xml')) {
     throw new Error('Document XML not found in DOCX file');
   }
+  assertPartSizes(zip, targetPaths);
 
   for (const xmlPath of targetPaths) {
     const file = zip.file(xmlPath);
@@ -232,6 +257,8 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
     if (!zip.file('word/document.xml')) {
       throw new Error('Document XML not found in DOCX file');
     }
+
+    assertPartSizes(zip, getTargetXmlPaths(zip));
 
     const found = new Set<string>();
     const placeholderRegex = /\{\{([A-Za-z][A-Za-z0-9_\s]*)\}\}/g;

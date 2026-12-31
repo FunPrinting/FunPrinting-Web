@@ -167,5 +167,26 @@ describe('docxProcessor (Full Run-Aware XML Pipeline)', () => {
     await expect(fillDocxTemplate(Buffer.alloc(0), { Name: 'A' })).rejects.toThrow(/empty/);
     await expect(fillDocxTemplate(Buffer.from('not a docx'), { Name: 'A' })).rejects.toThrow(/valid ZIP\/DOCX/);
   });
+  it('refuses a zip bomb: XML that expands far beyond any real document', async () => {
+    // ~40 MB of XML compresses to ~40 KB; a 20 MB upload could expand to gigabytes
+    const big = `<w:document><w:body><w:p><w:r><w:t>{{Name}}${' '.repeat(40 * 1024 * 1024)}</w:t></w:r></w:p></w:body></w:document>`;
+    const zip = new PizZip();
+    zip.file('word/document.xml', big);
+    const bomb = zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    await expect(fillDocxTemplate(bomb, { Name: 'A' })).rejects.toThrow(/too large/);
+    await expect(extractPlaceholders(bomb)).rejects.toThrow();
+  });
+  it('refuses a zip bomb whose header understates the expanded size', async () => {
+    const zip = new PizZip();
+    zip.file('word/document.xml', `<w:document><w:body><w:p><w:r><w:t>{{Name}}${' '.repeat(40 * 1024 * 1024)}</w:t></w:r></w:p></w:body></w:document>`);
+    const bomb = zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // Claim 1 KB in both the local header and the central directory
+    for (let i = 0; i < bomb.length - 4; i++) {
+      if (bomb.readUInt32LE(i) === 0x04034b50) bomb.writeUInt32LE(1024, i + 22);
+      if (bomb.readUInt32LE(i) === 0x02014b50) bomb.writeUInt32LE(1024, i + 24);
+    }
+    await expect(fillDocxTemplate(bomb, { Name: 'A' })).rejects.toThrow(/too large/);
+  });
 });
 
