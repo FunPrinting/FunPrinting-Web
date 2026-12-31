@@ -59,8 +59,8 @@ export async function GET(
         name: template.name,
         description: template.description,
         category: template.category,
-        pdfUrl: template.pdfUrl,
-        ...(canEdit ? { wordUrl: template.wordUrl, createdByEmail: template.createdByEmail } : {}),
+        // pdfUrl is the creator's original upload (the same .docx as wordUrl), so it is owner-only too
+        ...(canEdit ? { pdfUrl: template.pdfUrl, wordUrl: template.wordUrl, createdByEmail: template.createdByEmail } : {}),
         placeholders: template.placeholders,
         formSchema,
         isPublic: template.isPublic,
