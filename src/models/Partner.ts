@@ -162,6 +162,11 @@ export interface IPartner {
   /** Registered in the app/web and waiting for the first admin approval (may sign in to finish setup). */
   pendingApproval?: boolean;
   /**
+   * The owner deleted the shop (docs/ACCOUNT_DELETION.md). Final: isActive stays false, userId is
+   * `deleted:<partnerId>` and personal fields are gone. Kept because orders reference it.
+   */
+  deletedAt?: Date;
+  /**
    * Where the partner's share is settled (docs/PAYOUTS.md). Masked data only: never the
    * full account number or UPI ID.
    */
@@ -296,6 +301,7 @@ const partnerSchema = new mongoose.Schema<IPartner>({
   }],
   razorpayAccountId: { type: String, required: false },
   pendingApproval: { type: Boolean },
+  deletedAt: { type: Date },
   payout: {
     type: new mongoose.Schema(
       {

@@ -229,6 +229,14 @@ export const payoutRateLimit = new Ratelimit({
     analytics: false,
 });
 
+/** Deleting an account or a shop (POST /api/account/delete, /api/partner/delete), per user: 5 per hour. */
+export const accountDeleteRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, '1 h'),
+    prefix: 'ratelimit:account-delete',
+    analytics: false,
+});
+
 /** Adding people to a shop's team (POST /api/partner/team), per shop: 10 per hour. */
 export const teamRateLimit = new Ratelimit({
     redis,
