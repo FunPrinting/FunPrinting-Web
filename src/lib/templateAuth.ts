@@ -5,6 +5,36 @@ import connectDB from './mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
 
+export interface TemplateOwnerFields {
+  isPublic?: boolean;
+  createdBy?: string | null;
+  createdByUserId?: unknown;
+  createdByEmail?: string | null;
+}
+
+/** Fields to select for isTemplateCreator / canUseTemplate. */
+export const TEMPLATE_OWNER_FIELDS = 'isPublic createdBy createdByUserId createdByEmail';
+
+/**
+ * True when `user` made the template: same user id, or the same email in
+ * createdByEmail / createdBy (case-insensitive). No database access.
+ */
+export function isTemplateCreator(template: TemplateOwnerFields, user: { id?: string | null; email?: string | null } | null | undefined): boolean {
+  if (!user) return false;
+  if (user.id && template.createdByUserId && String(template.createdByUserId) === user.id) return true;
+  const email = user.email?.trim().toLowerCase();
+  if (!email) return false;
+  return [template.createdByEmail, template.createdBy].some((e) => typeof e === 'string' && e.trim().toLowerCase() === email);
+}
+
+/**
+ * Who may fill or buy a template: anyone for a public one, only the creator or an
+ * admin for a private one (same rule as canViewTemplate, without database access).
+ */
+export function canUseTemplate(template: TemplateOwnerFields, user: { id?: string | null; email?: string | null } | null | undefined, isAdmin: boolean): boolean {
+  return Boolean(template.isPublic) || isAdmin || isTemplateCreator(template, user);
+}
+
 /**
  * Check if a user owns a template
  */

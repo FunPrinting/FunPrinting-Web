@@ -28,10 +28,10 @@ export const maxDuration = 60;
  *   the shop printing the order get the URLs; they are never shown on public pages or logged;
  * - generated sheets go to their own folder (ID_CARD_FOLDER) so they can be deleted on a
  *   schedule after the order is completed.
- * TODO(photo-cleanup): src/app/api/cron/cleanup-files/route.ts only cleans Cloudinary's
- * `filled-documents/` folder. Extend it (or add a cron) to delete `id-card-sheets/` objects and
- * the ID card source uploads once their order is completed/collected (or after 7 days when
- * no order was placed), for every storage provider (R2 deleteFile works by URL).
+ * TODO(photo-cleanup): src/app/api/cron/cleanup-files/route.ts deletes files recorded in
+ * GeneratedFile (template outputs today; see uploadGeneratedFile) for every provider, and
+ * postpones those an open order uses. Record `id-card-sheets/` objects and the ID card source
+ * uploads there too (a new `kind`) so they are deleted after their order is finished.
  */
 
 const ID_CARD_FOLDER = 'id-card-sheets';

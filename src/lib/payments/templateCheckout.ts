@@ -7,7 +7,8 @@ import { getPricing } from '@/lib/pricing';
 import { assertChargeable, percentOf, rupeesToPaise, withProcessingFee } from '@/lib/payments/money';
 import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/lib/payments/links';
 import { CheckoutError } from '@/lib/payments/checkout';
-import type { SessionUser } from '@/lib/authz';
+import { isAdminSession, type SessionUser } from '@/lib/authz';
+import { canUseTemplate, isTemplateCreator, type TemplateOwnerFields } from '@/lib/templateAuth';
 
 const MAX_FORM_BYTES = 50 * 1024;
 
@@ -40,11 +41,13 @@ export async function createTemplateCheckout(
     isPaid?: boolean;
     price?: number;
     createdByType?: string;
-    createdByEmail?: string;
-  } | null>();
-  if (!template) throw new CheckoutError('Template not found', 404);
+  } & TemplateOwnerFields | null>();
+  // A private template is not for sale: anyone but its creator (or an admin) gets "not found"
+  if (!template || !canUseTemplate(template, user, isAdminSession(user))) throw new CheckoutError('Template not found', 404);
   if (!template.isPaid || !template.price || template.price <= 0) throw new CheckoutError('This template is free');
 
+  // Creators use their own templates free (checkTemplateAccess lets them generate without a purchase)
+  if (isTemplateCreator(template, user)) throw new CheckoutError('You made this template, so you can use it free.', 409, 'own_template');
   const totals = withProcessingFee(rupeesToPaise(template.price));
   assertChargeable(totals.total);
 

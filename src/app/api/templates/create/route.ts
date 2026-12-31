@@ -6,7 +6,7 @@ import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, Width
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/templateAuth';
 import User from '@/models/User';
-import { extractPlaceholders, generateFormSchema } from '@/lib/docxProcessor';
+import { DocxFileError, extractPlaceholders, generateFormSchema, notDocxReason } from '@/lib/docxProcessor';
 import { fetchTrustedFile, FileFetchError, isTrustedFileUrl } from '@/lib/documents/fileUrls';
 import { placeholdersSchema, TEMPLATE_MAX_BYTES, wordContentSchema } from '@/lib/documents/templates';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
@@ -127,13 +127,12 @@ export async function POST(request: NextRequest) {
         // Only our own storage (the file was uploaded through /api/upload-raw-file)
         const { buffer: docxBuffer } = await fetchTrustedFile(pdfUrl, { maxBytes: TEMPLATE_MAX_BYTES });
         console.log(`✅ DOCX downloaded: ${docxBuffer.length} bytes`);
-        if (docxBuffer.length < 4 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
-          return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
-        }
+        const notDocx = notDocxReason(docxBuffer);
+        if (notDocx) return NextResponse.json({ success: false, error: notDocx }, { status: 400 });
         // Also proves the file is a Word document (it throws otherwise)
-        const fromFile = await extractPlaceholders(docxBuffer).catch(() => null);
-        if (!fromFile) {
-          return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
+        const fromFile = await extractPlaceholders(docxBuffer).catch((e: unknown) => (e instanceof DocxFileError ? e : null));
+        if (!fromFile || fromFile instanceof DocxFileError) {
+          return NextResponse.json({ success: false, error: fromFile?.message ?? 'That file is not a valid .docx document' }, { status: 400 });
         }
 
         // PRIORITIZE placeholders from frontend (more accurate, handles split placeholders)

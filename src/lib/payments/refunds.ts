@@ -6,6 +6,7 @@ import CreatorEarning from '@/models/CreatorEarning';
 import { refundPayment, releaseTransfer, fetchPaymentTransfers } from '@/lib/payments/razorpayApi';
 import { logger } from '@/lib/logger';
 import { flagForReview } from '@/lib/payments/fulfil';
+import { paiseToRupees, rupeesToPaise } from '@/lib/payments/money';
 
 export class RefundError extends Error {
   constructor(message: string, public readonly status = 400) {
@@ -136,16 +137,43 @@ export async function applyRefundProcessed(refund: { id: string; payment_id: str
       await cancelJobAfterRefund(updated.orderId).catch((error) => logger.error({ err: error, orderId: updated.orderId }, 'could not cancel job after refund'));
     }
     if (updated.purpose === 'template') {
-      // The creator is not paid for a refunded sale
-      await CreatorEarning.updateMany({ razorpayPaymentId: refund.payment_id, status: 'pending' }, { $set: { status: 'cancelled', notes: `Refunded (${refund.id})` } });
-      // Already paid out (or being paid): the money has to be recovered by hand
-      const paidOut = await CreatorEarning.findOne({ razorpayPaymentId: refund.payment_id, status: { $in: ['processing', 'paid'] } }).select('_id status').lean<{ _id: unknown; status: string } | null>();
-      if (paidOut) {
-        await flagForReview(updated._id, `Refund ${refund.id} for a template sale whose creator earning ${String(paidOut._id)} is already ${paidOut.status}; recover it from the creator`);
-      }
+      await adjustCreatorEarning(updated._id, refund, status === 'refunded' ? null : { paid, refunded: updated.amountRefunded ?? 0 });
     }
   }
   return true;
+}
+
+/**
+ * The creator's share follows the refund. Full refund: the earning is cancelled.
+ * Partial refund: the earning keeps the part of the sale that was not refunded,
+ * `originalAmount × (1 − refunded / paid)`, computed in paise from the original amount,
+ * so webhook retries and later partial refunds give the same result. An earning that
+ * is already paid out (or being paid) can't be changed: the payment is flagged with
+ * the amount to recover from the creator.
+ */
+async function adjustCreatorEarning(paymentDocId: unknown, refund: { id: string; payment_id: string }, partial: { paid: number; refunded: number } | null) {
+  const earnings = await CreatorEarning.find({ razorpayPaymentId: refund.payment_id, status: { $ne: 'cancelled' } })
+    .select('_id status amount originalAmount')
+    .lean<Array<{ _id: unknown; status: string; amount: number; originalAmount?: number }>>();
+  for (const e of earnings) {
+    const original = e.originalAmount ?? e.amount;
+    const originalPaise = rupeesToPaise(original);
+    const keptPaise = partial && partial.paid > 0 ? Math.round((originalPaise * Math.max(0, partial.paid - partial.refunded)) / partial.paid) : 0;
+    const owed = e.status === 'pending' || e.status === 'failed';
+    if (owed) {
+      const set = keptPaise > 0
+        ? { amount: paiseToRupees(keptPaise), originalAmount: original, notes: `Partly refunded (${refund.id}): ₹${paiseToRupees(keptPaise)} of ₹${original}` }
+        : { status: 'cancelled', notes: `Refunded (${refund.id})` };
+      // Only ever lowers the amount, so an older refund confirmed late can't raise it again
+      await CreatorEarning.updateOne({ _id: e._id, status: { $in: ['pending', 'failed'] }, ...(keptPaise > 0 ? { amount: { $gt: paiseToRupees(keptPaise) } } : {}) }, { $set: set });
+    } else {
+      // Already paid out (or being paid): the money has to be recovered by hand
+      const recoverPaise = Math.max(0, rupeesToPaise(e.amount) - keptPaise);
+      if (recoverPaise > 0) {
+        await flagForReview(paymentDocId, `Refund ${refund.id} for a template sale whose creator earning ${String(e._id)} is already ${e.status}; recover ₹${paiseToRupees(recoverPaise)} from the creator`);
+      }
+    }
+  }
 }
 
 /**

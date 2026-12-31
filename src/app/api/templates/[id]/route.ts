@@ -70,6 +70,8 @@ export async function GET(
         isPaid: template.isPaid || false,
         price: template.price || 0,
         allowFreeDownload: template.allowFreeDownload !== false,
+        // The creator (or an admin) uses the template free, without the payment step
+        isOwner: canEdit,
         createdAt: template.createdAt,
         updatedAt: template.updatedAt
       }

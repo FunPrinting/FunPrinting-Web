@@ -45,6 +45,7 @@ export default function DeleteAccountPage() {
       <LegalSection id="kept" n={4} title="What is kept">
         <p>Indian tax law (GST) requires us to keep invoices and payment records for 6 years (72 months). We keep your past orders and payments for that time with your name, email, phone number and delivery address removed. What stays is the order number, date, items, amounts, payment reference and the shop.</p>
         <p>Short technical logs (without your email) may be kept for up to 90 days for security.</p>
+        <p>Documents made from templates are deleted automatically about a day after they are made, or after your print order is finished.</p>
       </LegalSection>
       <LegalSection id="shops" n={5} title="Print shops">
         <p>Deleting a shop closes it for good: it stops taking orders, its QR codes stop working, every partner device is signed out and the team loses access. The owner’s name, phone numbers, address and payout details are removed. The shop name stays on past orders. A deleted shop cannot be restored, but you can register a new one later with the same account.</p>

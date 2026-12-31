@@ -53,6 +53,7 @@ export default function PrivacyPage() {
 
       <LegalSection id="keep" n={5} title="How long we keep it">
         <p>We keep your account while you use it, and order and payment records for as long as we need them to handle disputes, refunds and tax or accounting rules.</p>
+        <p>Documents made from templates are deleted automatically about a day after they are made, or after your print order is finished.</p>
       </LegalSection>
 
       <LegalSection id="security" n={6} title="Security">
