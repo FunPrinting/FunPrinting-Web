@@ -95,6 +95,9 @@ function buildDataLookup(data: Record<string, unknown>): Map<string, string> {
   return lookup;
 }
 
+/** A `<w:t>` text node. Not a self-closing `<w:t xml:space="preserve"/>`, which would swallow the following runs. */
+const TEXT_NODE = /<w:t(?:\s[^>]*?)?(?<!\/)>([\s\S]*?)<\/w:t>/;
+
 interface TextNodeSpan {
   fullMatchStart: number;
   fullMatchEnd: number;
@@ -119,7 +122,7 @@ function replaceParagraphRuns(
   pXml: string,
   findReplacements: (paragraphText: string) => SpanReplacement[] | null
 ): string {
-  const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
+  const tRegex = new RegExp(TEXT_NODE.source, 'g');
   const nodes: TextNodeSpan[] = [];
   let match: RegExpExecArray | null;
   let fullText = '';
@@ -291,7 +294,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
       const xmlContent = file.asText();
       const paragraphs = paragraphSegments(xmlContent).filter((_, i) => i % 2 === 0);
       for (const pXml of paragraphs) {
-        const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
+        const tRegex = new RegExp(TEXT_NODE.source, 'g');
         let paragraphText = '';
         let tMatch: RegExpExecArray | null;
         while ((tMatch = tRegex.exec(pXml)) !== null) {

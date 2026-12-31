@@ -452,7 +452,7 @@ export const corpusCases: CorpusCase[] = [
     build: async () => {
       const zip = new PizZip(await pack(new Document({ sections: [{ children: [p('Macro doc {{Name}}')] }] })));
       const ct = zip.file('[Content_Types].xml')!.asText();
-      zip.file('[Content_Types].xml', ct.replace('wordprocessingml.document.main+xml', 'ms-word.document.macroEnabled.main+xml').replace('</Types>', '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'));
+      zip.file('[Content_Types].xml', ct.replace('application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml', 'application/vnd.ms-word.document.macroEnabled.main+xml').replace('</Types>', '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'));
       zip.file('word/vbaProject.bin', Buffer.from('fake vba project'));
       const rels = zip.file('word/_rels/document.xml.rels')!.asText();
       zip.file('word/_rels/document.xml.rels', rels.replace('</Relationships>', '<Relationship Id="rIdVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'));
