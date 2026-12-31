@@ -7,6 +7,10 @@ describe('isPartnerPortalPath', () => {
     expect(isPartnerPortalPath('/partner/desktop-auth')).toBe(true);
     expect(isPartnerPortalPath('/partner/orders/abc')).toBe(true);
   });
+  it('lists Services between Shop and Payouts', () => {
+    expect(PARTNER_PORTAL_NAV.map((l) => l.label)).toEqual(['Overview', 'Orders', 'Messages', 'Shop', 'Services', 'Payouts', 'Settings', 'Apps']);
+    expect(isPartnerPortalPath('/partner/services')).toBe(true);
+  });
 
   it('keeps the customer chrome on the public partner page and other routes', () => {
     expect(isPartnerPortalPath('/partner')).toBe(false);
