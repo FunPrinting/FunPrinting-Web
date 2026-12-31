@@ -3,6 +3,14 @@
  * Provider-agnostic helper functions for file operations
  */
 
+import { randomBytes } from 'crypto';
+
+/**
+ * Name for a stored object: 128 random bits, so the public URL of a document
+ * (which may hold personal details) can't be guessed.
+ */
+export const randomObjectName = (): string => `document_${randomBytes(16).toString('hex')}`;
+
 // Helper function to get file extension from MIME type
 export const getFileExtension = (mimeType: string): string => {
   const mimeToExt: { [key: string]: string } = {

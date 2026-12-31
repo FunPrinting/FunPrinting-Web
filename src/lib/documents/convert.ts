@@ -55,13 +55,18 @@ const providers: Record<DocxToPdfProvider, Provider> = {
     name: 'render',
     configured: () => process.env.RENDER_SERVICE_DISABLED !== '1',
     run: async (docx) => {
-      // The Render service downloads the file, so it goes to storage first
-      const { uploadFile } = await import('@/lib/storage');
+      // The Render service downloads the file, so it goes to storage first. It is
+      // deleted as soon as the conversion ends; the record (1 h) is the fallback.
+      const { uploadGeneratedFile, deleteGeneratedFile } = await import('@/lib/documents/generatedFiles');
       const { convertDocxToPdfSync } = await import('@/lib/renderPdfService');
-      const url = await uploadFile(docx, 'conversion-input', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-      const result = await convertDocxToPdfSync(url, 60_000, 2);
-      if (!result.success || !result.pdfBuffer) throw new Error(result.error || 'Render service conversion failed');
-      return Buffer.from(result.pdfBuffer, 'base64');
+      const url = await uploadGeneratedFile(docx, 'conversion-input', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', { kind: 'conversion_input' });
+      try {
+        const result = await convertDocxToPdfSync(url, 60_000, 2);
+        if (!result.success || !result.pdfBuffer) throw new Error(result.error || 'Render service conversion failed');
+        return Buffer.from(result.pdfBuffer, 'base64');
+      } finally {
+        await deleteGeneratedFile(url);
+      }
     },
   },
 };

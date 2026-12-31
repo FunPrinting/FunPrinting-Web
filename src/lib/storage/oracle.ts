@@ -16,6 +16,7 @@ import * as common from 'oci-common';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { StorageProvider } from '../storage';
+import { randomObjectName } from './utils';
 
 export class OracleProvider implements StorageProvider {
   private objectStorageClient: objectstorage.ObjectStorageClient;
@@ -148,9 +149,7 @@ export class OracleProvider implements StorageProvider {
       );
 
       // Generate unique object name
-      const timestamp = Date.now();
-      const randomId = Math.random().toString(36).substring(2, 11);
-      const objectName = `${folder}/document_${timestamp}_${randomId}`;
+      const objectName = `${folder}/${randomObjectName()}`;
 
       // Prepare upload request
       const putObjectRequest: objectstorage.requests.PutObjectRequest = {

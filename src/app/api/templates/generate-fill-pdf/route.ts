@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { fillDocxTemplate } from '@/lib/docxProcessor';
-import { uploadFile } from '@/lib/storage';
+import { uploadGeneratedFile } from '@/lib/documents/generatedFiles';
 import { jobStore, JobStoreError } from '@/lib/jobStore';
 import { generationRateLimit, getClientIdentifier, checkRateLimit } from '@/lib/ratelimit';
 import { isAdminSession, requireUser } from '@/lib/authz';
@@ -21,7 +21,7 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 async function convertInBackground(jobId: string, userId: string, filled: Buffer, wordUrl: string, createdAt: number) {
   try {
     const { pdf, provider } = await docxToPdf(filled);
-    const pdfUrl = await uploadFile(pdf, `filled-documents/${jobId}`, 'application/pdf');
+    const pdfUrl = await uploadGeneratedFile(pdf, `filled-documents/${jobId}`, 'application/pdf', { kind: 'filled', userId });
     await jobStore.set(jobId, { jobId, userId, wordUrl, pdfUrl, status: 'completed', createdAt });
     logger.info({ jobId, provider }, 'template PDF ready');
   } catch (err) {
@@ -66,7 +66,8 @@ export async function POST(request: NextRequest) {
     const { template, docx } = await loadTemplateDocx(templateId);
     const filled = await fillDocxTemplate(docx, formData);
     const jobId = uuidv4();
-    const wordUrl = await uploadFile(filled, `filled-documents/${jobId}`, DOCX_MIME);
+    // Filled documents hold personal details: deleted automatically (GeneratedFile, cleanup cron)
+    const wordUrl = await uploadGeneratedFile(filled, `filled-documents/${jobId}`, DOCX_MIME, { kind: 'filled', userId: user.id });
     const createdAt = Date.now();
     await jobStore.set(jobId, { jobId, userId: user.id, wordUrl, status: 'processing', createdAt });
 

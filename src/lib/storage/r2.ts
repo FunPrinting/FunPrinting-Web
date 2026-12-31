@@ -8,6 +8,7 @@
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { StorageProvider } from '../storage';
+import { randomObjectName } from './utils';
 
 export interface PresignedUploadResult {
   uploadUrl: string;
@@ -99,7 +100,7 @@ export class R2Provider implements StorageProvider {
     mimetype?: string
   ): Promise<string> {
     const ext = safeExt(undefined, mimetype);
-    const key = `${cleanFolder(folder)}/document_${Date.now()}_${Math.random().toString(36).slice(2, 11)}${ext}`;
+    const key = `${cleanFolder(folder)}/${randomObjectName()}${ext}`;
 
     await this.client.send(
       new PutObjectCommand({
@@ -122,7 +123,7 @@ export class R2Provider implements StorageProvider {
   }): Promise<PresignedUploadResult> {
     const ext = safeExt(opts.fileName, opts.contentType);
     const folder = cleanFolder(opts.folder || 'print-service');
-    const key = `${folder}/document_${Date.now()}_${Math.random().toString(36).slice(2, 11)}${ext}`;
+    const key = `${folder}/${randomObjectName()}${ext}`;
     const contentType = opts.contentType || 'application/octet-stream';
 
     const uploadUrl = await getSignedUrl(

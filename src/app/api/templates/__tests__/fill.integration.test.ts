@@ -48,6 +48,8 @@ vi.mock('@/lib/ratelimit', () => ({
   generationRateLimit: {},
 }));
 vi.mock('@/lib/storage', () => ({
+  resolveStorageProviderName: () => 'cloudinary',
+  deleteFile: vi.fn(async () => undefined),
   uploadFile: vi.fn(async (buf: Buffer, folder: string, type?: string) => {
     let text: string | undefined;
     try {
@@ -72,6 +74,7 @@ vi.mock('@/lib/documents/fileUrls', async (orig) => ({
 
 import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
+import GeneratedFile from '@/models/GeneratedFile';
 import { POST as generate } from '@/app/api/templates/generate-fill-pdf/route';
 import { GET as status } from '@/app/api/templates/generation-status/[jobId]/route';
 import { POST as downloadFilled } from '@/app/api/templates/download-filled/route';
@@ -145,6 +148,13 @@ describe('generate-fill-pdf + generation-status', () => {
     for (const fn of mocks.after) await fn();
     const done = await (await statusOf(jobId)).json();
     expect(done).toMatchObject({ status: 'completed', progress: 100 });
+    // Both files hold the user's details: recorded for deletion about a day later
+    const recs = await GeneratedFile.find().lean();
+    expect(recs.map((r) => r.url).sort()).toEqual([done.wordUrl, done.pdfUrl].sort());
+    for (const r of recs) {
+      expect(r).toMatchObject({ kind: 'filled', userId: alice.id, folder: `filled-documents/${jobId}` });
+      expect(r.deleteAfter.getTime()).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
+    }
 
     mocks.session = { user: bob };
     expect((await statusOf(jobId)).status).toBe(404);
@@ -232,6 +242,8 @@ describe('download-filled', () => {
     expect(own.status).toBe(200);
     const draft = await downloadFilled(post('/api/templates/download-filled', { fileUrl: 'https://res.cloudinary.com/test/raw/upload/draft.docx', formData: { 'Full Name': 'Alice' } }));
     expect(draft.status).toBe(200);
+    const { downloadUrl } = await draft.json();
+    expect(await GeneratedFile.findOne({ url: downloadUrl }).lean()).toMatchObject({ kind: 'filled', userId: alice.id });
   });
   it('refuses oversized form data', async () => {
     const res = await downloadFilled(post('/api/templates/download-filled', { fileUrl: 'https://res.cloudinary.com/test/raw/upload/t.docx', formData: { a: 'x'.repeat(200_000) } }));

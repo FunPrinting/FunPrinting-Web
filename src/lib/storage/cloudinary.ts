@@ -6,6 +6,7 @@
 
 import { v2 as cloudinary } from 'cloudinary';
 import type { StorageProvider } from '../storage';
+import { randomObjectName } from './utils';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -33,7 +34,7 @@ export class CloudinaryProvider implements StorageProvider {
           {
             folder,
             resource_type: 'raw', // Always use raw for all file types
-            public_id: `document_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            public_id: randomObjectName(),
           },
           (error, result) => {
             if (error) {
@@ -68,9 +69,11 @@ export class CloudinaryProvider implements StorageProvider {
     return `${fileUrl}?download=${encodeURIComponent(filename)}`;
   }
 
-  async deleteFile(publicId: string): Promise<void> {
+  /** Deletes by public id (image) or by the file's URL (any resource type, as uploadFile returns it). */
+  async deleteFile(identifier: string): Promise<void> {
+    const { publicId, resourceType } = cloudinaryIdFromUrl(identifier);
     try {
-      await cloudinary.uploader.destroy(publicId);
+      await cloudinary.uploader.destroy(publicId, { resource_type: resourceType, invalidate: true });
     } catch (error) {
       console.error('Error deleting from Cloudinary:', error);
       throw error;
@@ -78,3 +81,24 @@ export class CloudinaryProvider implements StorageProvider {
   }
 }
 
+/**
+ * public_id and resource type of a Cloudinary delivery URL
+ * (`https://res.cloudinary.com/<cloud>/<raw|image|video>/upload/[v123/]<public_id>`).
+ * Raw public ids keep their extension; image and video ids don't. Anything that
+ * isn't such a URL is taken as an image public id, as before.
+ */
+export function cloudinaryIdFromUrl(identifier: string): { publicId: string; resourceType: 'raw' | 'image' | 'video' } {
+  let path: string;
+  try {
+    const url = new URL(identifier);
+    if (url.hostname !== 'res.cloudinary.com') return { publicId: identifier, resourceType: 'image' };
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return { publicId: identifier, resourceType: 'image' };
+  }
+  const m = path.match(/^\/[^/]+\/(raw|image|video)\/upload\/(?:v\d+\/)?(.+)$/);
+  if (!m) return { publicId: identifier, resourceType: 'image' };
+  const resourceType = m[1] as 'raw' | 'image' | 'video';
+  const publicId = resourceType === 'raw' ? m[2] : m[2].replace(/\.[a-z0-9]+$/i, '');
+  return { publicId, resourceType };
+}

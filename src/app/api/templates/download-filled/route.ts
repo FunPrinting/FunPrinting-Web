@@ -4,7 +4,7 @@ import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import { checkRateLimit, generationRateLimit, getClientIdentifier } from '@/lib/ratelimit';
 import { fillDocxTemplate } from '@/lib/docxProcessor';
-import { uploadFile } from '@/lib/storage';
+import { uploadGeneratedFile } from '@/lib/documents/generatedFiles';
 import { withRequestLogger } from '@/lib/logger';
 import { decodeBase64File, fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
 import { formDataTooLarge, TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
@@ -50,7 +50,8 @@ export async function POST(request: NextRequest) {
     }
     const buffer = fileUrl ? (await fetchTrustedFile(fileUrl, { maxBytes: TEMPLATE_MAX_BYTES })).buffer : decodeBase64File(docxBuffer, TEMPLATE_MAX_BYTES);
     const filled = await fillDocxTemplate(buffer, formData);
-    const downloadUrl = await uploadFile(filled, 'filled-documents', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    // Holds the user's details: deleted automatically (GeneratedFile, cleanup cron)
+    const downloadUrl = await uploadGeneratedFile(filled, 'filled-documents', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', { kind: 'filled', userId: user.id });
     return NextResponse.json({ success: true, downloadUrl, message: 'Document generated successfully' });
   } catch (error) {
     if (error instanceof FileFetchError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });

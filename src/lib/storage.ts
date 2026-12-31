@@ -32,25 +32,28 @@ export function resolveStorageProviderName(): 'r2' | 'oracle' | 'cloudinary' {
   return 'cloudinary';
 }
 
-function getStorageProvider(): StorageProvider {
-  const providerName = resolveStorageProviderName();
-  if (storageProvider && cachedProviderName === providerName) {
-    return storageProvider;
-  }
+export type StorageProviderName = ReturnType<typeof resolveStorageProviderName>;
 
-  switch (providerName) {
+function createProvider(name: StorageProviderName): StorageProvider {
+  switch (name) {
     case 'r2':
-      storageProvider = new R2Provider();
-      break;
+      return new R2Provider();
     case 'oracle':
-      storageProvider = new OracleProvider();
-      break;
+      return new OracleProvider();
     case 'cloudinary':
     default:
-      storageProvider = new CloudinaryProvider();
-      break;
+      return new CloudinaryProvider();
   }
-  cachedProviderName = providerName;
+}
+
+function getStorageProvider(name: StorageProviderName = resolveStorageProviderName()): StorageProvider {
+  if (storageProvider && cachedProviderName === name) {
+    return storageProvider;
+  }
+  // A file recorded under another provider than the active one gets its own instance
+  if (name !== resolveStorageProviderName()) return createProvider(name);
+  storageProvider = createProvider(name);
+  cachedProviderName = name;
   return storageProvider;
 }
 
@@ -96,9 +99,13 @@ export const getDownloadableFileUrl = (
   return provider.getDownloadableFileUrl(fileUrl, filename);
 };
 
-/** Delete a file from storage. */
-export const deleteFile = async (identifier: string): Promise<void> => {
-  const provider = getStorageProvider();
+/**
+ * Delete a file from storage. `identifier` is the URL uploadFile returned (every
+ * provider accepts it). `providerName`: the provider the file was uploaded to, when
+ * it may differ from the active one.
+ */
+export const deleteFile = async (identifier: string, providerName?: StorageProviderName): Promise<void> => {
+  const provider = getStorageProvider(providerName);
   return provider.deleteFile(identifier);
 };
 

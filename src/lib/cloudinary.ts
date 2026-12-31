@@ -1,4 +1,5 @@
 import { v2 as cloudinary } from 'cloudinary';
+import { randomObjectName } from './storage/utils';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -67,7 +68,7 @@ export const uploadToCloudinary = async (file: Buffer, folder: string = 'print-s
         {
           folder,
           resource_type: 'raw', // Always use raw for all file types
-          public_id: `document_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          public_id: randomObjectName(),
         },
         (error, result) => {
           if (error) {
