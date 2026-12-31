@@ -12,6 +12,7 @@ import { PartnerAiCard } from '@/components/partner/PartnerAiCard';
 import { PartnerCodCard } from '@/components/partner/PartnerCodCard';
 import { PartnerScheduleCard } from '@/components/partner/PartnerScheduleCard';
 import { PartnerShopsCard } from '@/components/partner/PartnerShopsCard';
+import { PartnerPayoutsCard } from '@/components/partner/PartnerPayoutsCard';
 import type { ScheduleSlotTemplate } from '@/lib/scheduling';
 import { statusInfo } from '@/lib/orderStatus';
 import { isCodNoShowAllowed } from '@/lib/cod';
@@ -59,8 +60,8 @@ async function saveProfile(patch: Record<string, unknown>) {
 
 // ── Onboarding ────────────────────────────────────────────────────────
 
-function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
-  const [form, setForm] = useState({ businessName: '', street: '', city: '', state: '', zipCode: '', razorpayAccountId: '' });
+function Onboarding({ onDone, defaultOwnerName = '' }: { onDone: (p: Partner) => void; defaultOwnerName?: string }) {
+  const [form, setForm] = useState({ businessName: '', ownerName: defaultOwnerName, phone: '', street: '', line2: '', city: '', state: '', zipCode: '' });
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [autoAddress, setAutoAddress] = useState<Partial<AddressFields>>({});
@@ -77,13 +78,25 @@ function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
     if (!coords) return toast.error('Add your shop’s location first');
     setSaving(true);
     try {
-      const partner = await saveProfile({
-        businessName: form.businessName.trim(),
-        razorpayAccountId: form.razorpayAccountId.trim() || undefined,
-        location: { type: 'Point', coordinates: [coords.lng, coords.lat] },
-        address: { street: form.street.trim(), city: form.city.trim(), state: form.state.trim(), zipCode: form.zipCode.trim() },
+      // Same registration as the partner app (POST /api/partner/register, docs/PAYOUTS.md)
+      const res = await fetch('/api/partner/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shopName: form.businessName.trim(),
+          ownerName: form.ownerName.trim(),
+          phone: form.phone.trim(),
+          address: { line1: form.street.trim(), line2: form.line2.trim() || undefined, city: form.city.trim(), state: form.state.trim(), pincode: form.zipCode.trim() },
+          location: { lat: coords.lat, lng: coords.lng },
+        }),
       });
-      onDone(partner);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.code === 'already_partner') {
+        window.location.reload();
+        return;
+      }
+      if (!res.ok || !data.success || !data.partner) throw new Error(data.error || 'Could not save');
+      onDone(data.partner);
       toast.success('Application sent. We’ll email you when it is approved.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save');
@@ -104,9 +117,17 @@ function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
             <Label htmlFor="businessName">Shop name</Label>
             <Input id="businessName" required value={form.businessName} onChange={set('businessName')} placeholder="Campus Quick Print" />
           </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2"><Label htmlFor="ownerName">Your name</Label><Input id="ownerName" required minLength={2} maxLength={80} value={form.ownerName} onChange={set('ownerName')} /></div>
+            <div className="space-y-2"><Label htmlFor="phone">Shop phone</Label><Input id="phone" required type="tel" inputMode="tel" value={form.phone} onChange={set('phone')} placeholder="98765 43210" /></div>
+          </div>
           <div className="space-y-2">
             <Label htmlFor="street">Street address</Label>
             <Input id="street" required value={form.street} onChange={set('street')} placeholder="Shop 4, Main Market" />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="line2">Landmark / area <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Input id="line2" value={form.line2} onChange={set('line2')} />
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="space-y-2"><Label htmlFor="city">City</Label><Input id="city" required value={form.city} onChange={set('city')} /></div>
@@ -118,11 +139,7 @@ function Onboarding({ onDone }: { onDone: (p: Partner) => void }) {
             <p className="text-sm text-muted-foreground">Search your shop’s address, use your location from inside the shop, or drag the pin onto your door. The address fields above fill in from the pin.</p>
             <PinPicker idPrefix="onboarding-pin" value={coords} onChange={setCoords} onAddress={fillAddress} />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="acc">Razorpay linked account ID <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            <Input id="acc" value={form.razorpayAccountId} onChange={set('razorpayAccountId')} placeholder="acc_XXXXXXXXXXXX" pattern="acc_[A-Za-z0-9]+" />
-            <p className="text-xs text-muted-foreground">Your 90% share is paid to this account after each order prints. If you don’t have one, we help you set it up during review.</p>
-          </div>
+          <p className="text-sm text-muted-foreground">After you apply, add a UPI ID or bank account for your payouts. You don’t need a Razorpay account.</p>
         </CardContent>
         <CardFooter className="border-t pt-6">
           <Button type="submit" disabled={saving}>{saving ? <Loader2 className="animate-spin" /> : null}Send application</Button>
@@ -788,7 +805,7 @@ function AppsTab({ partner }: { partner: Partner }) {
 // ── Page ──────────────────────────────────────────────────────────────
 
 export default function PartnerDashboard() {
-  const { status } = useSession();
+  const { status, data: session } = useSession();
   const router = useRouter();
   const [partner, setPartner] = useState<Partner | null | undefined>(undefined);
   const [orders, setOrders] = useState<PartnerOrder[]>([]);
@@ -840,7 +857,7 @@ export default function PartnerDashboard() {
           <h1 className="text-3xl font-semibold">Become a FunPrinting partner</h1>
           <p className="mt-1 text-muted-foreground">Get print orders from students near your shop.</p>
         </div>
-        <Onboarding onDone={setPartner} />
+        <Onboarding onDone={setPartner} defaultOwnerName={session?.user?.name || ''} />
       </div>
     );
   }
@@ -877,6 +894,8 @@ export default function PartnerDashboard() {
           <AlertDescription>We check your shop details and payout account, then email you. Meanwhile you can install the Partner app.</AlertDescription>
         </Alert>
       ) : null}
+
+      <PartnerPayoutsCard />
 
       <div className="grid gap-4 sm:grid-cols-3">
         {[

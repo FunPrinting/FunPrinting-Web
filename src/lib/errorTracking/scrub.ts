@@ -21,6 +21,8 @@ const REPLACEMENTS: Array<[RegExp, string]> = [
   [/\b(rzp_(?:live|test)_)[A-Za-z0-9]+/g, '$1[key]'],
   [/\bmongodb(\+srv)?:\/\/[^\s'"]+/gi, 'mongodb$1://[redacted]'],
   [/\b(password|passwd|pwd|secret|token|otp|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi, '$1$2[redacted]'],
+  // Payout details (docs/PAYOUTS.md)
+  [/\b(confirmAccountNumber|accountNumber|account_number|vpa|ifsc(?:_code)?|pan)(["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi, '$1$2[redacted]'],
   // Personal data
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]'],
   [/(?<![\w/.-])\+?\d[\d\s-]{8,}\d(?![\w/.-])/g, '[phone]'],
@@ -45,7 +47,7 @@ export function scrubUrl(input: unknown): string | undefined {
 export function scrubContext(context: unknown): Record<string, string | number | boolean | null> | undefined {
   if (!context || typeof context !== 'object' || Array.isArray(context)) return undefined;
   const out: Record<string, string | number | boolean | null> = {};
-  const sensitiveKey = /pass|secret|token|otp|cookie|authorization|email|phone|address|customerinfo/i;
+  const sensitiveKey = /pass|secret|token|otp|cookie|authorization|email|phone|address|customerinfo|account_?number|vpa|ifsc|^pan$|bank_?account|settlement/i;
   for (const [key, value] of Object.entries(context as Record<string, unknown>).slice(0, LIMITS.contextKeys)) {
     if (sensitiveKey.test(key)) {
       out[key] = '[redacted]';

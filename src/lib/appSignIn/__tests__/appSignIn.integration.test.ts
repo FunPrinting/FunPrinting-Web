@@ -201,7 +201,15 @@ describe('POST /api/mobile/auth/verify-otp', () => {
     const code = await sendAppCode('noshop@example.com');
     const res = await verifyOtpRoute(json('/api/mobile/auth/verify-otp', { email: 'noshop@example.com', otp: code, app: 'partner', platform: 'android' }));
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ success: false, code: 'not_a_partner', error: 'This account has no print shop yet.', applyUrl: '/partner' });
+    expect(await res.json()).toEqual({
+      success: false,
+      code: 'not_a_partner',
+      error: 'This account has no print shop yet.',
+      applyUrl: '/partner',
+      onboardingToken: expect.stringMatching(/^po1\./),
+      email: 'noshop@example.com',
+      name: expect.anything(),
+    });
     expect(await PartnerDevice.countDocuments()).toBe(0);
   });
 
@@ -212,6 +220,15 @@ describe('POST /api/mobile/auth/verify-otp', () => {
     const res = await verifyOtpRoute(json('/api/mobile/auth/verify-otp', { email: 'pending@example.com', otp: code, app: 'partner', platform: 'android' }));
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ code: 'partner_pending_approval', applyUrl: '/partner/dashboard' });
+  });
+
+  it('shop registered in-app and waiting for approval: the phone app gets a session to finish setup', async () => {
+    const u = await User.create({ name: 'Newbie', email: 'newbie@example.com', provider: 'email', emailVerified: true });
+    await Partner.create({ userId: String(u._id), businessName: 'Newbie Prints', isActive: false, pendingApproval: true, location: { type: 'Point', coordinates: [77, 28] } });
+    const code = await sendAppCode('newbie@example.com');
+    const res = await verifyOtpRoute(json('/api/mobile/auth/verify-otp', { email: 'newbie@example.com', otp: code, app: 'partner', platform: 'android' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true, app: 'partner' });
   });
 
   it('partner with an approved shop: partner device session in both field styles; refresh works on the existing route', async () => {
@@ -319,7 +336,7 @@ describe('POST /api/mobile/auth/google/native', () => {
   it('partner app without a shop: 403 not_a_partner', async () => {
     const res = await post(idToken(), { app: 'partner' });
     expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: 'not_a_partner', applyUrl: '/partner' });
+    expect(await res.json()).toMatchObject({ code: 'not_a_partner', applyUrl: '/partner', onboardingToken: expect.stringMatching(/^po1\./), email: 'gita@gmail.com', name: 'Gita' });
   });
 
   it.each([

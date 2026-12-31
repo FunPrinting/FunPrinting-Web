@@ -218,3 +218,13 @@ export const appUpdateRateLimit = new Ratelimit({
     timeout: 1500,
     ephemeralCache: new Map(),
 });
+/**
+ * Rate limiter for saving payout details (POST /api/partner/payout), per partner. 5 per hour:
+ * each try creates or updates a Razorpay linked account and may run a bank penny drop.
+ */
+export const payoutRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, '1 h'),
+    prefix: 'ratelimit:partner-payout',
+    analytics: false,
+});

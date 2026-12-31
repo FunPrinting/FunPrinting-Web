@@ -11,7 +11,8 @@ export function paymentErrorResponse(error: unknown, log: Logger, fallback = 'So
   const status = (error as { status?: unknown })?.status;
   if (typeof status === 'number' && status >= 400 && status < 600 && error instanceof Error) {
     if (status >= 500) log.error({ err: error }, 'payment request failed');
-    return NextResponse.json({ success: false, error: error.message }, { status });
+    const code = (error as { code?: unknown }).code;
+    return NextResponse.json({ success: false, error: error.message, ...(typeof code === 'string' ? { code } : {}) }, { status });
   }
   log.error({ err: error }, 'payment request failed');
   return NextResponse.json({ success: false, error: fallback }, { status: 500 });

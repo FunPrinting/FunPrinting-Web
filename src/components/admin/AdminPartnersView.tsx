@@ -19,6 +19,8 @@ interface Partner {
   isActive: boolean;
   acceptanceMode?: 'auto' | 'manual';
   razorpayAccountId?: string;
+  pendingApproval?: boolean;
+  payout?: { method: 'upi' | 'bank_account'; display: string; beneficiaryName: string; status: 'pending' | 'active' | 'failed'; failureReason?: string; linkedAccountId?: string };
   address?: { city?: string; zipCode?: string };
   delivery?: { courier?: { enabled: boolean }; self?: { enabled: boolean } };
   earnings?: { totalRevenue: number; pendingPayout: number };
@@ -128,9 +130,22 @@ export default function AdminPartnersView({ onSelectPartner, selectedPartnerId }
                     <span className="text-muted-foreground">None signed in</span>
                   )}
                 </TableCell>
-                <TableCell>
-                  <button type="button" className="text-left text-sm underline-offset-4 hover:underline" onClick={() => { setLinking(p); setAccountId(p.razorpayAccountId ?? ''); }}>
-                    {p.razorpayAccountId ? <span className="font-mono text-xs">{p.razorpayAccountId}</span> : <span className="text-warning">Not linked</span>}
+                <TableCell className="text-sm">
+                  {/* Read-only: the shop sets UPI / bank itself (docs/PAYOUTS.md) */}
+                  {p.payout ? (
+                    <div className="space-y-0.5">
+                      <p>
+                        {p.payout.method === 'upi' ? 'UPI' : 'Bank'} <span className="font-mono text-xs">{p.payout.display}</span>{' '}
+                        <Badge variant={p.payout.status === 'active' ? 'secondary' : 'outline'} className={p.payout.status === 'failed' ? 'text-destructive' : undefined}>{p.payout.status}</Badge>
+                      </p>
+                      {p.payout.failureReason ? <p className="text-xs text-destructive">{p.payout.failureReason}</p> : null}
+                    </div>
+                  ) : (
+                    <p className="text-warning">Not set up by the shop</p>
+                  )}
+                  {p.razorpayAccountId ? <p className="font-mono text-xs text-muted-foreground">{p.razorpayAccountId}</p> : null}
+                  <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => { setLinking(p); setAccountId(p.razorpayAccountId ?? ''); }}>
+                    Advanced: override account
                   </button>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{rupees(p.earnings?.totalRevenue)}</TableCell>
@@ -171,8 +186,8 @@ export default function AdminPartnersView({ onSelectPartner, selectedPartnerId }
             }}
           >
             <DialogHeader>
-              <DialogTitle>Payout account for {linking?.businessName}</DialogTitle>
-              <DialogDescription>The Razorpay linked account that receives this shop’s share. Leave it empty to unlink.</DialogDescription>
+              <DialogTitle>Advanced: payout account for {linking?.businessName}</DialogTitle>
+              <DialogDescription>Normally set automatically when the shop adds its UPI ID or bank account. Only override it if support asked you to. Leave it empty to unlink.</DialogDescription>
             </DialogHeader>
             <div className="space-y-2">
               <Label htmlFor="acc">Account ID</Label>

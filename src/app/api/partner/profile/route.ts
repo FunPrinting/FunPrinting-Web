@@ -7,6 +7,7 @@ import { partnerCodSchema } from '@/lib/cod';
 import { defaultServicesOffered } from '@/lib/catalog';
 import { firstIssue, mergeServicesOffered, partnerPricingSchema, pricingUpdates, servicesOfferedSchema } from '@/lib/partnerCatalogSettings';
 import Partner from '@/models/Partner';
+import { payoutRequiredFor } from '@/lib/payouts/service';
 
 const partnerAiSchema = z.object({
   enabled: z.boolean(),
@@ -81,13 +82,10 @@ export async function POST(request: NextRequest) {
 
     if (partner) {
       // Update existing
+      const wasOnline = Boolean(partner.isOnline);
       partner.businessName = data.businessName || partner.businessName;
-      // The linked account receives the partner's payout split. A partner may set it
-      // while the application is pending (the admin reviews it before approving);
-      // after approval only an admin can change it (/api/admin/partners/[id]).
-      if (!partner.isActive && typeof data.razorpayAccountId === 'string' && data.razorpayAccountId.trim()) {
-        partner.razorpayAccountId = data.razorpayAccountId.trim();
-      }
+      // razorpayAccountId is never set here: the server sets it from the payout account
+      // (POST /api/partner/payout, docs/PAYOUTS.md); admins may override it.
 
       if (data.location) {
         const moved = JSON.stringify(partner.address ?? {}) !== JSON.stringify(data.address ?? {});
@@ -167,6 +165,15 @@ export async function POST(request: NextRequest) {
         partner.markModified('aiAssistant');
       }
 
+      // Customers pay online, so the shop needs a payout account to go online
+      // (Cash on Pickup shops are exempt; shops already online are left alone; docs/PAYOUTS.md)
+      if (!wasOnline && partner.isOnline && payoutRequiredFor(partner)) {
+        return NextResponse.json(
+          { success: false, code: 'payout_required', error: 'Add a UPI ID or bank account for payouts before you go online.' },
+          { status: 409 }
+        );
+      }
+
       await partner.save();
       // Register the shop's courier pickup address in the background once it is needed
       if (partner.isActive && partner.delivery?.courier?.enabled && !partner.delivery.courier.pickupName) {
@@ -182,7 +189,6 @@ export async function POST(request: NextRequest) {
       partner = new Partner({
         userId: userId,
         businessName: data.businessName,
-        razorpayAccountId: typeof data.razorpayAccountId === 'string' ? data.razorpayAccountId.trim() : undefined,
         location: data.location,
         address: data.address,
         // New partners wait for admin approval before they can receive orders,

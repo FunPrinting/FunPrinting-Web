@@ -3,10 +3,24 @@ import type { ScheduleSlotTemplate } from '@/lib/scheduling';
 import { defaultServicesOffered } from '@/lib/catalog';
 import { DEFAULT_PHOTO_PRICING } from '@/lib/payments/quote';
 
+export interface IPartnerPayout {
+  method: 'upi' | 'bank_account';
+  display: string; // masked: ab••••@okaxis, HDFC0001234 •••• 6789
+  beneficiaryName: string;
+  status: 'pending' | 'active' | 'failed';
+  failureReason?: string;
+  linkedAccountId?: string; // acc_...
+  settlementAccountId?: string;
+  updatedAt: Date;
+  lastCheckedAt?: Date;
+}
+
 export interface IPartner {
   _id: string;
   userId: string; // Reference to User
   businessName: string;
+  /** Owner's name as entered at registration (POST /api/partner/register). */
+  ownerName?: string;
   location: {
     type: 'Point';
     coordinates: [number, number]; // [longitude, latitude]
@@ -139,7 +153,19 @@ export interface IPartner {
     faqNotes?: string;
     autoPauseMinutes: number;
   };
-  razorpayAccountId?: string; // Connected account ID for Razorpay Route (Split Payments)
+  /**
+   * Razorpay Route linked account id (acc_...) that gets the partner's split. Set by the
+   * server from payout.linkedAccountId (src/lib/payouts/service.ts); an admin may still
+   * override it. Partners never edit it.
+   */
+  razorpayAccountId?: string;
+  /** Registered in the app/web and waiting for the first admin approval (may sign in to finish setup). */
+  pendingApproval?: boolean;
+  /**
+   * Where the partner's share is settled (docs/PAYOUTS.md). Masked data only: never the
+   * full account number or UPI ID.
+   */
+  payout?: IPartnerPayout;
   // auto: paid orders go straight to the print queue; manual: the partner accepts each order
   acceptanceMode: 'auto' | 'manual';
   /**
@@ -169,6 +195,7 @@ export interface IPartner {
 const partnerSchema = new mongoose.Schema<IPartner>({
   userId: { type: String, required: true, unique: true },
   businessName: { type: String, required: true, trim: true },
+  ownerName: { type: String, trim: true, maxlength: 80 },
   location: {
     type: { type: String, enum: ['Point'], default: 'Point' },
     coordinates: { type: [Number] }, // [lng, lat]
@@ -263,6 +290,24 @@ const partnerSchema = new mongoose.Schema<IPartner>({
     isActive: { type: Boolean, default: true },
   }],
   razorpayAccountId: { type: String, required: false },
+  pendingApproval: { type: Boolean },
+  payout: {
+    type: new mongoose.Schema(
+      {
+        method: { type: String, enum: ['upi', 'bank_account'], required: true },
+        display: { type: String, required: true, maxlength: 60 },
+        beneficiaryName: { type: String, required: true, maxlength: 120 },
+        status: { type: String, enum: ['pending', 'active', 'failed'], required: true },
+        failureReason: { type: String, maxlength: 300 },
+        linkedAccountId: { type: String },
+        settlementAccountId: { type: String },
+        updatedAt: { type: Date, required: true },
+        lastCheckedAt: { type: Date },
+      },
+      { _id: false }
+    ),
+    required: false,
+  },
   acceptanceMode: { type: String, enum: ['auto', 'manual'], default: 'auto' },
   cod: {
     enabled: { type: Boolean, default: false },
@@ -291,6 +336,14 @@ const partnerSchema = new mongoose.Schema<IPartner>({
   },
 }, {
   timestamps: true,
+});
+
+// A shop registered without a pin (POST /api/partner/register) has no location. The schema
+// default { type: 'Point' } without coordinates is not GeoJSON and the 2dsphere index would
+// refuse the document, so an incomplete location is left out until the shop sets its pin.
+partnerSchema.pre('save', function () {
+  const c = this.location?.coordinates;
+  if (!Array.isArray(c) || c.length !== 2) this.set('location', undefined);
 });
 
 // Geospatial index for $near queries
