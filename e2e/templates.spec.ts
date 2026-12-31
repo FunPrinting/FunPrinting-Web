@@ -51,7 +51,8 @@ test.describe('templates', () => {
     expect(generate).toHaveLength(1);
 
     await page.getByRole('button', { name: /print/i }).first().click();
-    await expect(page).toHaveURL(/\/order$/);
+    // The order page adds the open step to the address (?step=…)
+    await expect(page).toHaveURL(/\/order(\?|$)/);
   });
 
   test('a paid template goes to payment with the filled-in details', async ({ page }) => {
