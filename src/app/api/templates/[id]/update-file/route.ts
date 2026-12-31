@@ -7,6 +7,7 @@ import { uploadFile } from '@/lib/storage';
 import { extractPlaceholders, generateFormSchema } from '@/lib/docxProcessor';
 import { fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
 import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
+import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
 
 export async function POST(
   request: NextRequest,
@@ -31,6 +32,9 @@ export async function POST(
         { status: 404 }
       );
     }
+
+    const limited = await checkRateLimit(generationRateLimit, `template-file:${user._id}`);
+    if (limited) return limited;
 
     const userId = user._id.toString();
     const isAdmin = await isAdminUser();
@@ -94,8 +98,11 @@ export async function POST(
       );
     }
 
-    // Extract placeholders from new file
-    const placeholders = await extractPlaceholders(docxBuffer);
+    // Extract placeholders from new file (fails when it is not really a Word document)
+    const placeholders = await extractPlaceholders(docxBuffer).catch(() => null);
+    if (!placeholders) {
+      return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
+    }
     const schemaObject = generateFormSchema(placeholders);
     const formSchema = Object.entries(schemaObject).map(([key, value]) => ({
       key,
@@ -148,11 +155,7 @@ export async function POST(
     }
     console.error('❌ Error updating template file:', error);
     return NextResponse.json(
-      { 
-        success: false, 
-        error: 'Failed to update template file',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      },
+      { success: false, error: 'Failed to update template file' },
       { status: 500 }
     );
   }

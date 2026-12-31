@@ -89,6 +89,14 @@ describe('docxProcessor (Full Run-Aware XML Pipeline)', () => {
     expect(plain).toContain('{{roll_no}}');
   });
 
+  it('drops characters XML forbids (lone surrogates, U+FFFE) so Word can still open the file', async () => {
+    const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{Name}}</w:t></w:r></w:p></w:body></w:document>`;
+    const filled = await fillDocxTemplate(makeDocx(docXml), { Name: 'Ravi\uD800 \uFFFEKumar 😀' });
+    const xml = new PizZip(filled).file('word/document.xml')!.asText();
+    expect(xml).toContain('Ravi Kumar 😀');
+    expect(xml).not.toMatch(/[\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
   it('leaves React JSX / C / HTML curly braces inside lab manuals completely untouched', async () => {
     const docXml = `<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -163,9 +171,36 @@ describe('docxProcessor (Full Run-Aware XML Pipeline)', () => {
     expect(placeholders).toEqual(['Name', 'Assistant Professor', 'RollNo']);
   });
 
+  it('handles placeholders after a text box nested inside the same paragraph', async () => {
+    const docXml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{A}}</w:t></w:r><w:r><w:txbxContent><w:p><w:r><w:t>{{B}}</w:t></w:r></w:p></w:txbxContent></w:r><w:r><w:t>{{C}}</w:t></w:r></w:p></w:body></w:document>`;
+    expect(await extractPlaceholders(makeDocx(docXml))).toEqual(['A', 'B', 'C']);
+    const text = readPlainText(await fillDocxTemplate(makeDocx(docXml), { A: '1', B: '2', C: '3' }));
+    expect(text).toBe('123');
+  });
   it('rejects empty or non-ZIP buffers', async () => {
     await expect(fillDocxTemplate(Buffer.alloc(0), { Name: 'A' })).rejects.toThrow(/empty/);
     await expect(fillDocxTemplate(Buffer.from('not a docx'), { Name: 'A' })).rejects.toThrow(/valid ZIP\/DOCX/);
+  });
+  it('refuses a zip bomb: XML that expands far beyond any real document', async () => {
+    // ~40 MB of XML compresses to ~40 KB; a 20 MB upload could expand to gigabytes
+    const big = `<w:document><w:body><w:p><w:r><w:t>{{Name}}${' '.repeat(40 * 1024 * 1024)}</w:t></w:r></w:p></w:body></w:document>`;
+    const zip = new PizZip();
+    zip.file('word/document.xml', big);
+    const bomb = zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    await expect(fillDocxTemplate(bomb, { Name: 'A' })).rejects.toThrow(/too large/);
+    await expect(extractPlaceholders(bomb)).rejects.toThrow();
+  });
+  it('refuses a zip bomb whose header understates the expanded size', async () => {
+    const zip = new PizZip();
+    zip.file('word/document.xml', `<w:document><w:body><w:p><w:r><w:t>{{Name}}${' '.repeat(40 * 1024 * 1024)}</w:t></w:r></w:p></w:body></w:document>`);
+    const bomb = zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // Claim 1 KB in both the local header and the central directory
+    for (let i = 0; i < bomb.length - 4; i++) {
+      if (bomb.readUInt32LE(i) === 0x04034b50) bomb.writeUInt32LE(1024, i + 22);
+      if (bomb.readUInt32LE(i) === 0x02014b50) bomb.writeUInt32LE(1024, i + 24);
+    }
+    await expect(fillDocxTemplate(bomb, { Name: 'A' })).rejects.toThrow(/too large/);
   });
 });
 

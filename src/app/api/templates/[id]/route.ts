@@ -6,6 +6,7 @@ import { getCustomerUser } from '@/lib/authz';
 import { getCurrentUser, canViewTemplate, canEditTemplate, canDeleteTemplate, isAdminUser } from '@/lib/templateAuth';
 import { generateFormSchema } from '@/lib/docxProcessor';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
+import { formSchemaSchema, placeholdersSchema } from '@/lib/documents/templates';
 
 // GET: Get template details (if public or owned by user)
 export async function GET(
@@ -59,8 +60,8 @@ export async function GET(
         name: template.name,
         description: template.description,
         category: template.category,
-        pdfUrl: template.pdfUrl,
-        ...(canEdit ? { wordUrl: template.wordUrl, createdByEmail: template.createdByEmail } : {}),
+        // pdfUrl is the creator's original upload (the same .docx as wordUrl), so it is owner-only too
+        ...(canEdit ? { pdfUrl: template.pdfUrl, wordUrl: template.wordUrl, createdByEmail: template.createdByEmail } : {}),
         placeholders: template.placeholders,
         formSchema,
         isPublic: template.isPublic,
@@ -145,6 +146,11 @@ export async function PUT(
     if (category !== undefined && !TEMPLATE_CATEGORIES.some((c) => c.value === category)) {
       return NextResponse.json({ success: false, error: 'Choose a valid category.' }, { status: 400 });
     }
+    const parsedPlaceholders = placeholders === undefined ? null : placeholdersSchema.safeParse(placeholders);
+    const parsedFormSchema = formSchema === undefined ? null : formSchemaSchema.safeParse(formSchema);
+    if ((parsedPlaceholders && !parsedPlaceholders.success) || (parsedFormSchema && !parsedFormSchema.success)) {
+      return NextResponse.json({ success: false, error: 'The fields are not in the expected format.' }, { status: 400 });
+    }
     // Price rules apply only when the request changes the price or paid flag,
     // so an admin can still toggle visibility on an old template with odd data
     const changesMoney = isPaid !== undefined || price !== undefined;
@@ -154,8 +160,9 @@ export async function PUT(
       if (!Number.isFinite(nextPrice) || nextPrice < 0 || nextPrice > 10000) {
         return NextResponse.json({ success: false, error: 'The price can be at most ₹10,000.' }, { status: 400 });
       }
-      if (nextPaid && nextPrice <= 0) {
-        return NextResponse.json({ success: false, error: 'Paid templates require a valid price greater than 0' }, { status: 400 });
+      // ₹1 is the smallest amount that can be charged (less rounds to 0 paise)
+      if (nextPaid && nextPrice < 1) {
+        return NextResponse.json({ success: false, error: 'Paid templates need a price of at least ₹1' }, { status: 400 });
       }
       // Switching to paid needs somewhere to send the creator's money
       if (nextPaid && !template.isPaid) {
@@ -172,8 +179,8 @@ export async function PUT(
     if (name !== undefined) template.name = name.trim();
     if (description !== undefined) template.description = description.trim();
     if (category !== undefined) template.category = category;
-    if (placeholders !== undefined) template.placeholders = placeholders;
-    if (formSchema !== undefined) template.formSchema = formSchema;
+    if (parsedPlaceholders?.success) template.placeholders = parsedPlaceholders.data;
+    if (parsedFormSchema?.success) template.formSchema = parsedFormSchema.data;
     if (isPublic !== undefined) template.isPublic = !!isPublic;
     if (changesMoney) {
       template.isPaid = nextPaid;

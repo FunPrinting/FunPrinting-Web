@@ -7,18 +7,18 @@ import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/templateAuth';
 import User from '@/models/User';
 import { extractPlaceholders, generateFormSchema } from '@/lib/docxProcessor';
-import { fetchTrustedFile, isTrustedFileUrl } from '@/lib/documents/fileUrls';
+import { fetchTrustedFile, FileFetchError, isTrustedFileUrl } from '@/lib/documents/fileUrls';
+import { placeholdersSchema, TEMPLATE_MAX_BYTES, wordContentSchema } from '@/lib/documents/templates';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
-
-const TEMPLATE_MAX_BYTES = 20 * 1024 * 1024;
+import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
 
 export async function POST(request: NextRequest) {
   try {
-    const { 
-      templateName, 
-      wordContent, 
-      placeholders, 
-      description, 
+    const {
+      templateName,
+      wordContent: rawWordContent,
+      placeholders: rawPlaceholders,
+      description,
       category, 
       pdfUrl,
       isPublic,
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
       allowFreeDownload,
     } = await request.json();
 
-    if (!templateName || !wordContent) {
+    if (!templateName || !rawWordContent) {
       return NextResponse.json(
         { success: false, error: 'Template name and content are required' },
         { status: 400 }
@@ -42,6 +42,10 @@ export async function POST(request: NextRequest) {
         { status: 401 }
       );
     }
+
+    // Each save downloads, parses and re-uploads a file
+    const limited = await checkRateLimit(generationRateLimit, `template-create:${session.email.toLowerCase()}`);
+    if (limited) return limited;
 
     await connectDB();
 
@@ -85,8 +89,26 @@ export async function POST(request: NextRequest) {
     if (category !== undefined && !TEMPLATE_CATEGORIES.some((c) => c.value === category)) {
       return NextResponse.json({ success: false, error: 'Choose a valid category.' }, { status: 400 });
     }
-    if (isPaid && Number(price) > 10000) {
-      return NextResponse.json({ success: false, error: 'The price can be at most ₹10,000.' }, { status: 400 });
+    // From ₹1 (less rounds to 0 paise and cannot be charged) to ₹10,000
+    if (isPaid && (!Number.isFinite(Number(price)) || Number(price) < 1 || Number(price) > 10000)) {
+      return NextResponse.json({ success: false, error: 'Enter a price from ₹1 to ₹10,000.' }, { status: 400 });
+    }
+
+    if (description !== undefined && (typeof description !== 'string' || description.length > 500)) {
+      return NextResponse.json({ success: false, error: 'The description can be up to 500 characters.' }, { status: 400 });
+    }
+    const parsedPlaceholders = rawPlaceholders === undefined || rawPlaceholders === null ? null : placeholdersSchema.safeParse(rawPlaceholders);
+    if (parsedPlaceholders && !parsedPlaceholders.success) {
+      return NextResponse.json({ success: false, error: 'Field names must be up to 100 characters each, without { or }, and at most 200 fields.' }, { status: 400 });
+    }
+    const placeholders = parsedPlaceholders?.data;
+    const parsedContent = wordContentSchema.safeParse(rawWordContent);
+    if (!parsedContent.success) {
+      return NextResponse.json({ success: false, error: 'The template content is not in the expected format.' }, { status: 400 });
+    }
+    const wordContent = parsedContent.data;
+    if (pdfUrl !== undefined && pdfUrl !== null && pdfUrl !== '' && !isTrustedFileUrl(pdfUrl)) {
+      return NextResponse.json({ success: false, error: 'Upload the Word file again, then save.' }, { status: 400 });
     }
 
     // Generate unique template ID
@@ -105,6 +127,14 @@ export async function POST(request: NextRequest) {
         // Only our own storage (the file was uploaded through /api/upload-raw-file)
         const { buffer: docxBuffer } = await fetchTrustedFile(pdfUrl, { maxBytes: TEMPLATE_MAX_BYTES });
         console.log(`✅ DOCX downloaded: ${docxBuffer.length} bytes`);
+        if (docxBuffer.length < 4 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
+          return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
+        }
+        // Also proves the file is a Word document (it throws otherwise)
+        const fromFile = await extractPlaceholders(docxBuffer).catch(() => null);
+        if (!fromFile) {
+          return NextResponse.json({ success: false, error: 'That file is not a valid .docx document' }, { status: 400 });
+        }
 
         // PRIORITIZE placeholders from frontend (more accurate, handles split placeholders)
         // Only re-extract if placeholders not provided from frontend
@@ -113,9 +143,8 @@ export async function POST(request: NextRequest) {
           console.log(`[CREATE] Using placeholders from frontend:`, placeholders);
           extractedPlaceholders = placeholders;
         } else {
-          // Fallback: Extract placeholders from uploaded DOCX
-          console.log('🔍 Extracting placeholders from uploaded DOCX (fallback)...');
-          extractedPlaceholders = await extractPlaceholders(docxBuffer);
+          // Fallback: placeholders found in the uploaded DOCX
+          extractedPlaceholders = fromFile;
           console.log(`[CREATE] Extracted ${extractedPlaceholders.length} placeholders from DOCX:`, extractedPlaceholders);
         }
         console.log(`[CREATE] Final placeholders to use:`, extractedPlaceholders);
@@ -145,16 +174,15 @@ export async function POST(request: NextRequest) {
         finalPlaceholders = extractedPlaceholders;
 
       } catch (error) {
-        console.error('❌ Error processing uploaded DOCX:', error);
-        // Fallback to generation if upload processing fails
-        console.log('⚠️ Falling back to generation from wordContent...');
-        wordUrl = undefined; // Ensure it's undefined for fallback
-        finalPlaceholders = undefined;
-        formSchema = undefined;
+        // Saving a generated (empty) document instead would look like success but lose the upload
+        if (error instanceof FileFetchError) {
+          return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+        }
+        throw error;
       }
     }
 
-    // Fallback: Generate from wordContent if pdfUrl not provided or processing failed
+    // No uploaded file: generate the document from wordContent
     if (!wordUrl || !finalPlaceholders || !formSchema) {
       console.log('📄 Creating Word document from template content...');
 
@@ -164,7 +192,7 @@ export async function POST(request: NextRequest) {
           properties: {},
           children: [
             // Add paragraphs
-            ...wordContent.paragraphs.map((p: any) => {
+            ...wordContent.paragraphs.map((p) => {
               if (p.style === 'heading') {
                 return new Paragraph({
                   children: [new TextRun({
@@ -186,7 +214,7 @@ export async function POST(request: NextRequest) {
             }),
             
             // Add tables
-            ...wordContent.tables.map((table: any) => {
+            ...wordContent.tables.map((table) => {
               return new Table({
                 width: {
                   size: 100,
@@ -195,7 +223,7 @@ export async function POST(request: NextRequest) {
                 rows: [
                   // Header row
                   new TableRow({
-                    children: table.headers.map((header: string) => 
+                    children: table.headers.map((header: string) =>
                       new TableCell({
                         children: [new Paragraph({
                           children: [new TextRun({

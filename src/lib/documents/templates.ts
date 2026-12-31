@@ -1,9 +1,21 @@
 import 'server-only';
+import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import { fetchTrustedFile } from './fileUrls';
 
 export const TEMPLATE_MAX_BYTES = 20 * 1024 * 1024;
+/** Same cap as a paid template checkout (src/lib/payments/templateCheckout.ts). */
+export const FORM_DATA_MAX_BYTES = 50 * 1024;
+
+/** True when filled-in answers are over FORM_DATA_MAX_BYTES (keeps huge values away from the converters). */
+export function formDataTooLarge(formData: unknown): boolean {
+  try {
+    return Buffer.byteLength(JSON.stringify(formData ?? {})) > FORM_DATA_MAX_BYTES;
+  } catch {
+    return true;
+  }
+}
 
 export class TemplateError extends Error {
   constructor(
@@ -25,3 +37,40 @@ export async function loadTemplateDocx(templateId: unknown) {
   const { buffer } = await fetchTrustedFile(template.wordUrl, { maxBytes: TEMPLATE_MAX_BYTES });
   return { template, docx: buffer };
 }
+
+/** A placeholder name as typed between {{ }}: a short, non-empty string without braces. */
+const placeholderName = z.string().trim().min(1).max(100).regex(/^[^{}]+$/);
+
+/** Field names of a template (what users fill in). Deduplicated, at most 200. */
+export const placeholdersSchema = z.array(placeholderName).max(200).transform((list) => Array.from(new Set(list)));
+
+/** One form field shown on the fill page (see src/app/templates/fill/[id]/page.tsx). Unknown keys are dropped. */
+export const formSchemaSchema = z
+  .array(
+    z.object({
+      key: placeholderName,
+      type: z.string().max(20).optional(),
+      label: z.string().max(200).optional(),
+      required: z.boolean().optional(),
+      placeholder: z.string().max(200).optional(),
+      defaultPlaceholder: z.string().max(200).optional(),
+    })
+  )
+  .max(200);
+
+/** Legacy structured content for templates built without an uploaded Word file. */
+export const wordContentSchema = z.object({
+  paragraphs: z
+    .array(
+      z.object({
+        text: z.string().max(5000),
+        style: z.string().max(20).optional(),
+        level: z.number().int().min(1).max(6).optional(),
+        isPlaceholder: z.boolean().optional(),
+      })
+    )
+    .max(500),
+  tables: z
+    .array(z.object({ headers: z.array(z.string().max(500)).max(20), rows: z.array(z.array(z.string().max(2000)).max(20)).max(200) }))
+    .max(20),
+});

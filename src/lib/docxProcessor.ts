@@ -1,4 +1,28 @@
+import { inflateRawSync } from 'node:zlib';
 import PizZip from 'pizzip';
+
+/** Largest XML part we expand. Real documents are a few MB; a 20 MB zip bomb could expand to gigabytes. */
+const MAX_XML_PART_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Throws if a part would expand beyond MAX_XML_PART_BYTES. PizZip trusts the size in the zip
+ * header and inflates without a limit, so the compressed data is test-inflated with a cap first.
+ */
+function assertPartSizes(zip: PizZip, paths: string[]): void {
+  for (const path of paths) {
+    const data = (zip.files[path] as unknown as { _data?: { uncompressedSize?: number; compressionMethod?: string; getCompressedContent?: () => Uint8Array } })._data;
+    if (!data || typeof data.getCompressedContent !== 'function') continue; // added in memory, not read from a file
+    if ((data.uncompressedSize ?? 0) > MAX_XML_PART_BYTES) throw new Error('Document is too large to process');
+    if (data.compressionMethod === '\x08\x00') {
+      try {
+        inflateRawSync(data.getCompressedContent(), { maxOutputLength: MAX_XML_PART_BYTES });
+      } catch (error) {
+        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new Error('Document is too large to process');
+        throw new Error('Corrupted DOCX file');
+      }
+    }
+  }
+}
 
 /**
  * Sanitize a form value before inserting into DOCX template.
@@ -6,8 +30,12 @@ import PizZip from 'pizzip';
  */
 function sanitizeFormValue(value: unknown): unknown {
   if (typeof value !== 'string') return value;
-  // Remove XML-unsafe control characters (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F) but keep \t \n \r
-  return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim();
+  // Remove characters XML 1.0 forbids: control characters (keep \t \n \r), U+FFFE/U+FFFF
+  // and unpaired surrogates. Any of them makes Word refuse the whole document.
+  return value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .trim();
 }
 
 /** Sanitize all string values in a form data object. */
@@ -147,6 +175,15 @@ function replaceParagraphRuns(
   return output;
 }
 
+/**
+ * The text of a story split at every paragraph start and end tag. A text box is a paragraph
+ * nested inside another, so matching whole `<w:p>…</w:p>` stopped at the inner `</w:p>` and
+ * skipped the rest of the outer paragraph. Segments never cross a paragraph boundary.
+ */
+function paragraphSegments(xml: string): string[] {
+  return xml.split(/(<w:p(?:\s[^>]*)?>|<\/w:p>)/);
+}
+
 /** Collect all WordprocessingML story XML paths (body, headers, footers, notes). */
 function getTargetXmlPaths(zip: PizZip): string[] {
   return Object.keys(zip.files).filter(
@@ -182,6 +219,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
   if (!zip.file('word/document.xml')) {
     throw new Error('Document XML not found in DOCX file');
   }
+  assertPartSizes(zip, targetPaths);
 
   for (const xmlPath of targetPaths) {
     const file = zip.file(xmlPath);
@@ -189,7 +227,8 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
     let xmlContent = file.asText();
     if (!xmlContent.includes('{')) continue;
 
-    xmlContent = xmlContent.replace(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g, (pXml) =>
+    // Odd indexes are the paragraph tags themselves
+    xmlContent = paragraphSegments(xmlContent).map((pXml, i) => i % 2 === 1 ? pXml :
       replaceParagraphRuns(pXml, (paragraphText) => {
         if (!paragraphText.includes('{{')) return null;
         const replacements: SpanReplacement[] = [];
@@ -214,7 +253,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
         }
         return replacements;
       })
-    );
+    ).join('');
 
     zip.file(xmlPath, xmlContent);
   }
@@ -233,6 +272,8 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
       throw new Error('Document XML not found in DOCX file');
     }
 
+    assertPartSizes(zip, getTargetXmlPaths(zip));
+
     const found = new Set<string>();
     const placeholderRegex = /\{\{([A-Za-z][A-Za-z0-9_\s]*)\}\}/g;
 
@@ -240,7 +281,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
       const file = zip.file(xmlPath);
       if (!file) continue;
       const xmlContent = file.asText();
-      const paragraphs = xmlContent.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) || [];
+      const paragraphs = paragraphSegments(xmlContent).filter((_, i) => i % 2 === 0);
       for (const pXml of paragraphs) {
         const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
         let paragraphText = '';
@@ -271,7 +312,8 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
  * @returns Object - Form schema for dynamic form generation
  */
 export function generateFormSchema(placeholders: string[]): Record<string, any> {
-  const schema: Record<string, any> = {};
+  // No prototype, so a field named "__proto__" is an ordinary key instead of being dropped
+  const schema: Record<string, any> = Object.create(null);
 
   placeholders.forEach((placeholder) => {
     const defaultPlaceholder = `Enter ${placeholder}`;
