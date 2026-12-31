@@ -672,6 +672,37 @@ describe('template purchase', () => {
     expect(p.template.formData).toEqual({ name: 'Buyer' });
   });
 
+  it('a refund after the creator was already paid out is flagged for review', async () => {
+    await User.collection.insertOne({ name: 'C', email: 'creator@example.com', role: 'customer' });
+    await DynamicTemplate.collection.insertOne({ id: 'tplP', name: 'P', isPaid: true, price: 49, createdByType: 'user', createdByEmail: 'creator@example.com' });
+    const r = await createTemplateCheckout(user, { idempotencyKey: 'tplkey-paidout', templateId: 'tplP', formData: {} }, 'http://x');
+    const linkId = (await Payment.findOne({ referenceId: r.referenceId }).lean<any>()).razorpay.paymentLinkId;
+    const { paymentId } = payLink(linkId);
+    await syncPaymentFromRazorpay(r.referenceId, 'reconcile');
+    await runFulfilment(r.referenceId);
+    await CreatorEarning.updateOne({ razorpayPaymentId: paymentId }, { $set: { status: 'paid', notes: 'Manual payout - Transaction ID: UTR1' } });
+    const { refundId, amount } = await startRefund(r.referenceId, { reason: 'test', actor: 'a' });
+    const { applyRefundProcessed } = await import('@/lib/payments/refunds');
+    await applyRefundProcessed({ id: refundId, payment_id: paymentId, amount });
+    const p = await Payment.findOne({ referenceId: r.referenceId }).lean<any>();
+    expect(p.status).toBe('refunded');
+    expect(p.needsReview).toMatch(/creator/i);
+    expect((await CreatorEarning.findOne({ razorpayPaymentId: paymentId }).lean<any>()).status).toBe('paid');
+  });
+  it('no creator earning is created for a sale refunded before fulfilment ran', async () => {
+    await User.collection.insertOne({ name: 'C', email: 'creator@example.com', role: 'customer' });
+    await DynamicTemplate.collection.insertOne({ id: 'tplQ', name: 'Q', isPaid: true, price: 49, createdByType: 'user', createdByEmail: 'creator@example.com' });
+    const r = await createTemplateCheckout(user, { idempotencyKey: 'tplkey-earlyrf', templateId: 'tplQ', formData: {} }, 'http://x');
+    const linkId = (await Payment.findOne({ referenceId: r.referenceId }).lean<any>()).razorpay.paymentLinkId;
+    const { paymentId } = payLink(linkId);
+    // Settled, but fulfilment (creator earning) has not run yet
+    await settlePaid({ paymentLinkId: linkId, razorpayPaymentId: paymentId, amountPaid: r.amounts.total, source: 'webhook' });
+    const { applyRefundProcessed } = await import('@/lib/payments/refunds');
+    await applyRefundProcessed({ id: 'rfnd_partial', payment_id: paymentId, amount: 1000 });
+    expect((await Payment.findOne({ referenceId: r.referenceId }).lean<any>()).status).toBe('partially_refunded');
+    await runFulfilment(r.referenceId);
+    expect(await CreatorEarning.countDocuments({ razorpayPaymentId: paymentId, status: 'pending' })).toBe(0);
+  });
   it('refuses free templates', async () => {
     await DynamicTemplate.collection.insertOne({ id: 'free1', name: 'Free', isPaid: false, price: 0 });
     await expect(createTemplateCheckout(user, { idempotencyKey: 'tplkey-free00', templateId: 'free1', formData: {} }, 'http://x')).rejects.toThrow(/free/);

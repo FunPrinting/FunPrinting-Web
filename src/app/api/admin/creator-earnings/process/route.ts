@@ -5,6 +5,29 @@ import CreatorEarning from '@/models/CreatorEarning';
 import User from '@/models/User';
 import { processCreatorPayout } from '@/lib/razorpayPayouts';
 
+/** Earnings that may still be paid out. A 'failed' one can be retried by the admin. */
+const OWED = ['pending', 'failed'];
+
+/** Moves an owed earning to 'processing' in one update, so only one caller can pay it. */
+function claim(earningId: unknown, from: string[]) {
+  return CreatorEarning.findOneAndUpdate({ _id: earningId, status: { $in: from } }, { $set: { status: 'processing' } }, { new: true });
+}
+
+/** 404/400 response for an earning that could not be claimed. */
+async function notOwed(earningId: unknown) {
+  const current = await CreatorEarning.findById(earningId).select('status').lean<{ status: string } | null>();
+  if (!current) {
+    return NextResponse.json({ success: false, error: 'Earning not found' }, { status: 404 });
+  }
+  const error =
+    current.status === 'paid'
+      ? 'Earning already paid'
+      : current.status === 'processing'
+        ? 'Earning is already being processed'
+        : `Earning is ${current.status}; it can't be paid`;
+  return NextResponse.json({ success: false, error }, { status: 400 });
+}
+
 export async function POST(request: NextRequest) {
   const auth = await requireAdmin();
   if (auth instanceof NextResponse) return auth;
@@ -15,36 +38,50 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { earningId, batchProcess, markAsPaid, transactionId } = body;
     
-    // Manual mark as paid (for manual bank/UPI transfers)
+    // Manual mark as paid (for manual bank/UPI transfers). Only an earning still owed
+    // can be marked: never one cancelled by a refund, or one already paid.
     if (markAsPaid && earningId) {
-      const earning = await CreatorEarning.findById(earningId);
-      if (!earning) {
-        return NextResponse.json(
-          { success: false, error: 'Earning not found' },
-          { status: 404 }
-        );
-      }
-      
-      earning.status = 'paid';
-      earning.notes = transactionId 
-        ? `Manual payout - Transaction ID: ${transactionId}` 
-        : 'Manual payout completed';
-      await earning.save();
+      const earning = await CreatorEarning.findOneAndUpdate(
+        { _id: earningId, status: { $in: OWED } },
+        {
+          $set: {
+            status: 'paid',
+            notes: transactionId
+              ? `Manual payout - Transaction ID: ${String(transactionId).slice(0, 100)}`
+              : 'Manual payout completed',
+          },
+        },
+        { new: true }
+      );
+      if (!earning) return notOwed(earningId);
       
       return NextResponse.json({
         success: true,
         message: 'Marked as paid successfully',
       });
     }
+
+    // Automatic payouts need RazorpayX. Without it no money can move, so nothing is
+    // marked paid here: the admin pays by hand and uses "mark as paid".
+    if (!process.env.RAZORPAYX_ACCOUNT_NUMBER) {
+      return NextResponse.json(
+        { success: false, error: 'Automatic payouts are not set up (RazorpayX). Pay the creator manually, then mark the earning as paid.' },
+        { status: 400 }
+      );
+    }
     
     if (batchProcess) {
       // Process all pending earnings
       const pendingEarnings = await CreatorEarning.find({ status: 'pending' })
+        .select('_id')
         .limit(10); // Process in batches of 10
       
       const results = [];
       
-      for (const earning of pendingEarnings) {
+      for (const pending of pendingEarnings) {
+        // A parallel batch run or a single click may have taken it already
+        const earning = await claim(pending._id, ['pending']);
+        if (!earning) continue;
         try {
           const result = await processSingleEarning(earning);
           results.push({
@@ -79,28 +116,9 @@ export async function POST(request: NextRequest) {
       );
     }
     
-    const earning = await CreatorEarning.findById(earningId);
-    
-    if (!earning) {
-      return NextResponse.json(
-        { success: false, error: 'Earning not found' },
-        { status: 404 }
-      );
-    }
-    
-    if (earning.status === 'paid') {
-      return NextResponse.json(
-        { success: false, error: 'Earning already paid' },
-        { status: 400 }
-      );
-    }
-    
-    if (earning.status === 'processing') {
-      return NextResponse.json(
-        { success: false, error: 'Earning is already being processed' },
-        { status: 400 }
-      );
-    }
+    // Claimed atomically: two clicks (or a click during a batch run) pay once
+    const earning = await claim(earningId, OWED);
+    if (!earning) return notOwed(earningId);
     
     const result = await processSingleEarning(earning);
     
@@ -125,6 +143,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/** Pays one earning that the caller has already claimed (status 'processing'). */
 async function processSingleEarning(earning: any): Promise<{ success: boolean; payoutId?: string; error?: string }> {
   try {
     // Get creator details
@@ -158,22 +177,6 @@ async function processSingleEarning(earning: any): Promise<{ success: boolean; p
       ? creator.upiId 
       : `${creator.bankDetails?.bankName || 'Bank'} - ****${creator.bankDetails?.accountNumber?.slice(-4)}`;
     await earning.save();
-    
-    // Check if RazorpayX is configured
-    const hasRazorpayX = !!process.env.RAZORPAYX_ACCOUNT_NUMBER;
-    
-    if (!hasRazorpayX) {
-      // RazorpayX not configured - mark as paid for manual processing
-      console.log(`⚠️ RazorpayX not configured. Marking earning ${earning._id} for manual payout.`);
-      earning.status = 'paid';
-      earning.notes = 'Manual payout required - RazorpayX not configured';
-      await earning.save();
-      
-      return { 
-        success: true, 
-        payoutId: `manual_${earning._id}`,
-      };
-    }
     
     // Process via RazorpayX
     const payoutResult = await processCreatorPayout(
@@ -220,4 +223,3 @@ async function processSingleEarning(earning: any): Promise<{ success: boolean; p
     return { success: false, error: error.message };
   }
 }
-

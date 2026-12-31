@@ -5,6 +5,7 @@ import Order from '@/models/Order';
 import CreatorEarning from '@/models/CreatorEarning';
 import { refundPayment, releaseTransfer, fetchPaymentTransfers } from '@/lib/payments/razorpayApi';
 import { logger } from '@/lib/logger';
+import { flagForReview } from '@/lib/payments/fulfil';
 
 export class RefundError extends Error {
   constructor(message: string, public readonly status = 400) {
@@ -137,6 +138,11 @@ export async function applyRefundProcessed(refund: { id: string; payment_id: str
     if (updated.purpose === 'template') {
       // The creator is not paid for a refunded sale
       await CreatorEarning.updateMany({ razorpayPaymentId: refund.payment_id, status: 'pending' }, { $set: { status: 'cancelled', notes: `Refunded (${refund.id})` } });
+      // Already paid out (or being paid): the money has to be recovered by hand
+      const paidOut = await CreatorEarning.findOne({ razorpayPaymentId: refund.payment_id, status: { $in: ['processing', 'paid'] } }).select('_id status').lean<{ _id: unknown; status: string } | null>();
+      if (paidOut) {
+        await flagForReview(updated._id, `Refund ${refund.id} for a template sale whose creator earning ${String(paidOut._id)} is already ${paidOut.status}; recover it from the creator`);
+      }
     }
   }
   return true;
