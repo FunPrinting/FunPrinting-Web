@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { PartnerPortalProvider, usePartnerPortal } from './PartnerPortalContext';
 import { PartnerAccountMenu, PartnerBrand, PartnerPortalNav } from './PartnerPortalNav';
 import { PartnerOnboarding } from './PartnerOnboarding';
+import { PartnerInvitations } from '@/components/partner/PartnerInvitations';
 
 function Loading() {
   return (
@@ -60,6 +61,8 @@ function Gate({ children }: { children: React.ReactNode }) {
             <h1 className="text-3xl font-semibold">Become a FunPrinting partner</h1>
             <p className="mt-1 text-muted-foreground">Get print orders from students near your shop.</p>
           </div>
+          {/* Invited to a shop's team: accept instead of registering (docs/PARTNER_TEAM.md) */}
+          <PartnerInvitations onJoined={() => window.location.assign('/partner/dashboard')} />
           <PartnerOnboarding onDone={setPartner} defaultOwnerName={session?.user?.name || ''} />
         </main>
       </>

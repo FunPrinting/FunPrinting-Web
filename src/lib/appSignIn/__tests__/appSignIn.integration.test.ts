@@ -206,7 +206,7 @@ describe('POST /api/mobile/auth/verify-otp', () => {
       code: 'not_a_partner',
       error: 'This account has no print shop yet.',
       applyUrl: '/partner',
-      onboardingToken: expect.stringMatching(/^po1\./),
+      onboardingToken: expect.stringMatching(/^po1\./), invites: [],
       email: 'noshop@example.com',
       name: expect.anything(),
     });

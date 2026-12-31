@@ -70,18 +70,24 @@ export async function sendPartnerApplicationEmail(opts: { businessName: string; 
   );
 }
 
-/** Someone was added to a shop's team (docs/PARTNER_TEAM.md). */
-export function sendTeamInviteEmail(opts: { to: string; shop: string }) {
+/**
+ * Invitation to join a shop's team (docs/PARTNER_TEAM.md). The link opens /partner/invite/<token>,
+ * where the person signs in with this email and accepts or declines.
+ */
+export function sendTeamInviteEmail(opts: { to: string; shop: string; inviter: string | null; token: string; expiresAt: Date }) {
   const site = (process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || 'https://www.funprinting.store').replace(/\/+$/, '');
+  const link = `${site}/partner/invite/${encodeURIComponent(opts.token)}`;
+  const who = opts.inviter ? escape(opts.inviter) : 'The owner';
+  const until = opts.expiresAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
   return send(
     opts.to,
-    `You were added to ${opts.shop} on FunPrinting`,
+    `${opts.inviter || 'A shop owner'} invited you to ${opts.shop} on FunPrinting`,
     layout(
-      `You can now manage ${opts.shop}`,
-      `<p>The owner of <b>${escape(opts.shop)}</b> added this email to their print shop on FunPrinting.</p>
-      <p>Sign in to the FunPrinting Partner app or the website with <b>${escape(opts.to)}</b> (email code or Google) to see the shop's orders and messages.</p>
-      <p><a href="${site}/partner/dashboard" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Open the partner dashboard</a></p>
-      <p style="color:#6b7280">If you don't know this shop, you can ignore this email.</p>`
+      `Join ${opts.shop} on FunPrinting`,
+      `<p>${who} invited <b>${escape(opts.to)}</b> to help run <b>${escape(opts.shop)}</b>: print orders and customer messages.</p>
+      <p><a href="${link}" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">View invitation</a></p>
+      <p>You can also open the FunPrinting Partner app and sign in with this email to accept it.</p>
+      <p style="color:#6b7280">The invitation expires on ${escape(until)}. If you don't know this shop, ignore this email: nothing happens unless you accept.</p>`
     )
   );
 }
