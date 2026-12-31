@@ -65,17 +65,18 @@ function PendingBadge({ count, className }: { count: number; className?: string 
 }
 
 /** "Taking orders" switch: same rule as before, only approved shops can go online. */
-function OnlineSwitch({ compact = false }: { compact?: boolean }) {
+function OnlineSwitch() {
   const { partner, toggle } = usePartnerPortal();
   if (!partner) return null;
   const live = Boolean(partner.isOnline && partner.isActive);
   return (
     <div className={cn('flex items-center gap-2 rounded-md border px-2.5 py-1.5', live ? 'border-success/30 bg-success/5' : 'bg-muted/40')}>
       <span className={cn('size-2 rounded-full', live ? 'bg-success' : 'bg-muted-foreground/40')} aria-hidden />
-      <Label htmlFor={compact ? 'online-mobile' : 'online'} className={cn('text-xs font-medium', compact && 'sr-only')}>
+      {/* Label is visually hidden on phones (the dot shows the state) */}
+      <Label htmlFor="online" className="sr-only text-xs font-medium md:not-sr-only">
         {live ? 'Taking orders' : 'Not taking orders'}
       </Label>
-      <Switch id={compact ? 'online-mobile' : 'online'} checked={Boolean(partner.isOnline)} disabled={!partner.isActive} onCheckedChange={(v) => toggle('isOnline', v)} />
+      <Switch id="online" checked={Boolean(partner.isOnline)} disabled={!partner.isActive} onCheckedChange={(v) => toggle('isOnline', v)} />
     </div>
   );
 }
@@ -151,8 +152,7 @@ export function PartnerPortalNav() {
           <span className="hidden h-5 w-px bg-border sm:block" aria-hidden />
           <span className="min-w-0 truncate text-sm font-medium text-muted-foreground" title={partner?.businessName}>{partner?.businessName}</span>
           <div className="ml-auto flex items-center gap-2">
-            <div className="hidden md:block"><OnlineSwitch /></div>
-            <div className="md:hidden"><OnlineSwitch compact /></div>
+            <OnlineSwitch />
             <PartnerAccountMenu />
           </div>
         </div>
