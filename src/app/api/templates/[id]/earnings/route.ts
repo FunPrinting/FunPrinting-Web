@@ -39,7 +39,8 @@ export async function GET(
       .sort({ createdAt: -1 });
 
     // Calculate summary statistics
-    const allEarnings = earnings;
+    // Earnings cancelled by a refund are listed but not counted
+    const allEarnings = earnings.filter(e => e.status !== 'cancelled');
     const summary = {
       totalEarnings: allEarnings.reduce((sum, e) => sum + e.amount, 0),
       pendingEarnings: allEarnings

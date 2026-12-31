@@ -50,7 +50,8 @@ export async function GET(request: NextRequest) {
     );
     
     // Calculate summary
-    const allEarnings = await CreatorEarning.find({});
+    // Earnings cancelled by a refund were never owed: leave them out of the totals
+    const allEarnings = await CreatorEarning.find({ status: { $ne: 'cancelled' } });
     const summary = {
       totalEarnings: allEarnings.reduce((sum, e) => sum + e.amount, 0),
       pendingEarnings: allEarnings
