@@ -67,4 +67,16 @@ describe('POST /api/extract-placeholders', () => {
     expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+  it('lists the same fields filling replaces: headers, footers, notes, Hindi and spaced names', async () => {
+    const { POST } = await import('@/app/api/extract-placeholders/route');
+    const { corpusCases } = await import('../../../../scripts/test-corpus/cases');
+    const call = async (id: string) => {
+      const docx = await corpusCases.find((c) => c.id === id)!.build();
+      const res = await POST(new NextRequest('http://x/api/extract-placeholders', { method: 'POST', body: JSON.stringify({ docxBuffer: docx.toString('base64') }) }));
+      return (await res.json()).placeholders;
+    };
+    expect(await call('c05-headers-notes')).toEqual(['College', 'Endnote Text', 'Footnote Text', 'Name', 'Session']);
+    expect(await call('c09-unicode-values')).toEqual(expect.arrayContaining(['पूरा नाम', 'Father’s Name', 'Date of Birth']));
+    expect(await call('c10j-textbox-split-xml-space')).toContain('Spaced Name');
+  });
 });

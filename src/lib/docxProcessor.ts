@@ -48,6 +48,14 @@ function sanitizeFormData(data: Record<string, unknown>): Record<string, unknown
 }
 
 /**
+ * A `{{placeholder}}` as listed on the template form: a name that starts with a letter in any
+ * script (Hindi too) and holds letters, combining marks, digits, spaces, `_ . - ' ’`. Spaces
+ * just inside the braces are allowed. Code such as `style={{ color: 'red' }}` or `{{a: 1}}`
+ * does not match. Filling accepts any name between `{{ }}` that has a form value.
+ */
+export const PLACEHOLDER_PATTERN = /\{\{\s*(\p{L}[\p{L}\p{M}\p{N}_\s.'\u2019-]*?)\s*\}\}/u;
+
+/**
  * Normalize placeholder name (collapse spaces to underscores) for flexible matching.
  */
 function normalizePlaceholderName(name: string): string {
@@ -275,7 +283,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
     assertPartSizes(zip, getTargetXmlPaths(zip));
 
     const found = new Set<string>();
-    const placeholderRegex = /\{\{([A-Za-z][A-Za-z0-9_\s]*)\}\}/g;
+    const placeholderRegex = new RegExp(PLACEHOLDER_PATTERN.source, 'gu');
 
     for (const xmlPath of getTargetXmlPaths(zip)) {
       const file = zip.file(xmlPath);
@@ -293,7 +301,8 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
         let pMatch: RegExpExecArray | null;
         placeholderRegex.lastIndex = 0;
         while ((pMatch = placeholderRegex.exec(paragraphText)) !== null) {
-          const name = pMatch[1].trim();
+          // "Full Name" typed with a non-breaking or double space is the same field
+          const name = pMatch[1].replace(/\s+/g, ' ').trim();
           if (name) found.add(name);
         }
       }
