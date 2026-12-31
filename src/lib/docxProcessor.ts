@@ -30,8 +30,12 @@ function assertPartSizes(zip: PizZip, paths: string[]): void {
  */
 function sanitizeFormValue(value: unknown): unknown {
   if (typeof value !== 'string') return value;
-  // Remove XML-unsafe control characters (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F) but keep \t \n \r
-  return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim();
+  // Remove characters XML 1.0 forbids: control characters (keep \t \n \r), U+FFFE/U+FFFF
+  // and unpaired surrogates. Any of them makes Word refuse the whole document.
+  return value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .trim();
 }
 
 /** Sanitize all string values in a form data object. */

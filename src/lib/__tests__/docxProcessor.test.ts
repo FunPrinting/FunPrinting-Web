@@ -89,6 +89,14 @@ describe('docxProcessor (Full Run-Aware XML Pipeline)', () => {
     expect(plain).toContain('{{roll_no}}');
   });
 
+  it('drops characters XML forbids (lone surrogates, U+FFFE) so Word can still open the file', async () => {
+    const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{{Name}}</w:t></w:r></w:p></w:body></w:document>`;
+    const filled = await fillDocxTemplate(makeDocx(docXml), { Name: 'Ravi\uD800 \uFFFEKumar 😀' });
+    const xml = new PizZip(filled).file('word/document.xml')!.asText();
+    expect(xml).toContain('Ravi Kumar 😀');
+    expect(xml).not.toMatch(/[\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
   it('leaves React JSX / C / HTML curly braces inside lab manuals completely untouched', async () => {
     const docXml = `<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">

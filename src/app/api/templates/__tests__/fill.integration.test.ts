@@ -208,6 +208,19 @@ describe('download-filled', () => {
     expect(mocks.uploads).toHaveLength(0);
   });
 
+  it('refuses to fill a paid template someone else owns (no payment bypass)', async () => {
+    await makeTemplate({ isPaid: true, price: 49, createdByUserId: bob.id, wordUrl: 'https://res.cloudinary.com/test/raw/upload/paid.docx' });
+    const res = await downloadFilled(post('/api/templates/download-filled', { fileUrl: 'https://res.cloudinary.com/test/raw/upload/paid.docx', formData: { 'Full Name': 'Alice' } }));
+    expect(res.status).toBe(403);
+    expect(mocks.uploads).toHaveLength(0);
+  });
+  it('still lets a creator preview their own template file, and a fresh upload', async () => {
+    await makeTemplate({ isPaid: true, price: 49, createdByUserId: alice.id, wordUrl: 'https://res.cloudinary.com/test/raw/upload/mine.docx' });
+    const own = await downloadFilled(post('/api/templates/download-filled', { fileUrl: 'https://res.cloudinary.com/test/raw/upload/mine.docx', formData: { 'Full Name': 'Alice' } }));
+    expect(own.status).toBe(200);
+    const draft = await downloadFilled(post('/api/templates/download-filled', { fileUrl: 'https://res.cloudinary.com/test/raw/upload/draft.docx', formData: { 'Full Name': 'Alice' } }));
+    expect(draft.status).toBe(200);
+  });
   it('refuses oversized form data', async () => {
     const res = await downloadFilled(post('/api/templates/download-filled', { fileUrl: 'https://res.cloudinary.com/test/raw/upload/t.docx', formData: { a: 'x'.repeat(200_000) } }));
     expect(res.status).toBe(413);
