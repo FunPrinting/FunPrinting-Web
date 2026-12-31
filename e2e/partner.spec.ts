@@ -47,7 +47,7 @@ test.describe('partner portal', () => {
     await page.goto('/partner/dashboard');
     const nav = page.getByRole('navigation', { name: 'Partner' });
     await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
-    for (const name of ['Messages', 'Shop', 'Payouts', 'Settings', 'Apps']) await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
+    for (const name of ['Messages', 'Shop', 'Services', 'Payouts', 'Settings', 'Apps']) await expect(nav.getByRole('link', { name, exact: true })).toBeVisible();
     // Pending count badge on Orders
     await expect(nav.getByRole('link', { name: /Orders/ })).toContainText('1');
     await expect(page.getByText('Taking orders')).toBeVisible();

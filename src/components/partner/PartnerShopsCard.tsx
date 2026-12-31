@@ -199,7 +199,8 @@ export function PartnerShopsCard({ partner }: { partner: { servicesOffered?: unk
         <div className="space-y-1">
           <CardTitle>Shops</CardTitle>
           <CardDescription>
-            Each place with printers is a shop with its own QR poster. Prices are the same at every shop; switch services off where a shop can’t do them. Each Partner app picks its shop and only prints that shop’s orders.
+            Each place with printers is a shop with its own QR poster. Prices are the same at every shop; switch services off where a shop can’t do them. Each Partner app picks its shop and only prints that shop’s orders.{' '}
+            <a href="/partner/services" className="font-medium text-primary underline-offset-4 hover:underline">Turn services on and set prices in Services</a>.
           </CardDescription>
         </div>
         <Button size="sm" onClick={() => open('new')}>

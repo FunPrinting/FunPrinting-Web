@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 };
 
 /**
- * Signed-in partner portal (/partner/dashboard, /orders, /messages, /shop, /payouts, /settings,
+ * Signed-in partner portal (/partner/dashboard, /orders, /messages, /shop, /services, /payouts, /settings,
  * /apps). Own navbar and shared profile state; ConditionalLayout hides the customer chrome on
  * these paths (src/lib/partnerPortal.ts).
  */

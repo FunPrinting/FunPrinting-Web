@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ClipboardList, ExternalLink, LayoutDashboard, Loader2, LogOut, MessageSquare, MonitorSmartphone, MoreHorizontal, Printer, Settings, Store, Wallet, type LucideIcon } from 'lucide-react';
+import { ClipboardList, ExternalLink, LayoutDashboard, Loader2, LogOut, MessageSquare, MonitorSmartphone, MoreHorizontal, Printer, Settings, Store, Tags, Wallet, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { PARTNER_PORTAL_NAV, type PartnerPortalHref } from '@/lib/partnerPortal';
 import { cn } from '@/lib/utils';
@@ -21,6 +21,7 @@ const ICONS: Record<PartnerPortalHref, LucideIcon> = {
   '/partner/orders': ClipboardList,
   '/partner/messages': MessageSquare,
   '/partner/shop': Store,
+  '/partner/services': Tags,
   '/partner/payouts': Wallet,
   '/partner/settings': Settings,
   '/partner/apps': MonitorSmartphone,

@@ -8,6 +8,7 @@ export const PARTNER_PORTAL_NAV = [
   { href: '/partner/orders', label: 'Orders' },
   { href: '/partner/messages', label: 'Messages' },
   { href: '/partner/shop', label: 'Shop' },
+  { href: '/partner/services', label: 'Services' },
   { href: '/partner/payouts', label: 'Payouts' },
   { href: '/partner/settings', label: 'Settings' },
   { href: '/partner/apps', label: 'Apps' },

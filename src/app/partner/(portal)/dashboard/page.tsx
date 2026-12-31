@@ -1,7 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowRight, Clock, Wallet } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, Camera, Clock, Wallet, X } from 'lucide-react';
+import { resolveServicesOffered } from '@/lib/catalog';
 import { usePartner } from '@/components/partner/portal/PartnerPortalContext';
 import { PortalPageHeader } from '@/components/partner/portal/PartnerPortalShell';
 import { payoutMissing, rupees } from '@/components/partner/portal/shared';
@@ -13,7 +15,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 /** Overview: earnings, new-order mode and anything that needs the shop's attention. */
 export default function PartnerOverviewPage() {
   const { partner, financials, pendingCount, toggle, isOwner } = usePartner();
-
+  const photo = resolveServicesOffered(partner.servicesOffered, partner.supportedPrinters).photo;
+  const [photoTipHidden, setPhotoTipHidden] = useState(true);
+  useEffect(() => setPhotoTipHidden(localStorage.getItem('fp.partner.photoTip') === 'hidden'), []);
+  const showPhotoTip = !photoTipHidden && !photo.passport && !photo.idCard && !photo.miniPrints;
   return (
     <div className="space-y-6">
       <PortalPageHeader
@@ -40,6 +45,19 @@ export default function PartnerOverviewPage() {
         </Alert>
       ) : null}
 
+      {showPhotoTip ? (
+        <Alert>
+          <Camera />
+          <AlertTitle>Offer passport photos and ID card copies</AlertTitle>
+          <AlertDescription>
+            <p>Customers can order photo prints from your shop once you switch them on and set a price per sheet.</p>
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" variant="outline" asChild><Link href="/partner/services">Open Services<ArrowRight /></Link></Button>
+              <Button size="sm" variant="ghost" onClick={() => { localStorage.setItem('fp.partner.photoTip', 'hidden'); setPhotoTipHidden(true); }}><X />Not now</Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {pendingCount ? (
         <Card className="flex-row flex-wrap items-center justify-between gap-3 border-warning/40 px-5 py-4">
           <p className="flex items-center gap-2 font-medium"><Clock className="size-4 text-warning" aria-hidden />{pendingCount} order{pendingCount === 1 ? '' : 's'} waiting for your OK</p>
