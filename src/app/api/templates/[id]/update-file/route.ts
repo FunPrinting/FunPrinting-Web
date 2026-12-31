@@ -7,6 +7,7 @@ import { uploadFile } from '@/lib/storage';
 import { extractPlaceholders, generateFormSchema } from '@/lib/docxProcessor';
 import { fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
 import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
+import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
 
 export async function POST(
   request: NextRequest,
@@ -31,6 +32,9 @@ export async function POST(
         { status: 404 }
       );
     }
+
+    const limited = await checkRateLimit(generationRateLimit, `template-file:${user._id}`);
+    if (limited) return limited;
 
     const userId = user._id.toString();
     const isAdmin = await isAdminUser();

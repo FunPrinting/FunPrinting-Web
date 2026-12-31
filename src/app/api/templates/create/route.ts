@@ -10,6 +10,7 @@ import { extractPlaceholders, generateFormSchema } from '@/lib/docxProcessor';
 import { fetchTrustedFile, FileFetchError, isTrustedFileUrl } from '@/lib/documents/fileUrls';
 import { placeholdersSchema, TEMPLATE_MAX_BYTES, wordContentSchema } from '@/lib/documents/templates';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
+import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
 
 export async function POST(request: NextRequest) {
   try {
@@ -41,6 +42,10 @@ export async function POST(request: NextRequest) {
         { status: 401 }
       );
     }
+
+    // Each save downloads, parses and re-uploads a file
+    const limited = await checkRateLimit(generationRateLimit, `template-create:${session.email.toLowerCase()}`);
+    if (limited) return limited;
 
     await connectDB();
 
