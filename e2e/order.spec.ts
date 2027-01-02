@@ -77,7 +77,7 @@ test.describe('ordering prints', () => {
     await stubOrderApis(page);
     await page.goto('/order');
     await toPickup(page, 'notes.pdf', 2);
-    await payButton(page).click();
+    await page.getByRole('button', { name: /^Sign in and pay/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close' }).click();
