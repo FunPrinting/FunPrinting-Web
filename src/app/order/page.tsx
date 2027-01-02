@@ -10,6 +10,10 @@ import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
 import { DeliveryChooser, type DeliveryAddress, type DeliverySpeedChoice } from '@/components/order/DeliveryChooser';
 import { ShopPicker, type ShopChoice } from '@/components/order/ShopPicker';
+import { PayChoiceCards, rupeesExact, type CheckoutQuote } from '@/components/order/PayChoiceCards';
+import { discountBadge } from '@/lib/order/discountBadge';
+import { rememberGuestOrder } from '@/lib/guest/deviceOrders';
+import type { GuestDetails } from '@/lib/guest/validation';
 import { SchedulePicker } from '@/components/order/SchedulePicker';
 import type { ScheduledSlotSelection } from '@/lib/scheduling';
 import { FileCard } from '@/components/order/FileCard';
@@ -134,6 +138,8 @@ function OrderPageContent() {
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [payingAs, setPayingAs] = useState<'account' | 'guest' | null>(null);
+  const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [addingToCart, setAddingToCart] = useState(false);
   const [priceChange, setPriceChange] = useState<PriceChange | null>(null);
   const [editingCartId, setEditingCartId] = useState<string | null>(null);
@@ -630,8 +636,34 @@ function OrderPageContent() {
   }, [delivery.type, shop?.id, shop?.deliveryPoint, printingPrice, isAuthenticated]);
 
   const usingCod = paymentMethod === 'cod' && Boolean(codInfo?.eligible) && delivery.type === 'pickup' && printingPrice !== null;
-  const shownFee = usingCod ? codInfo!.cashFee : (sums?.fee ?? 0);
-  const shownTotal = usingCod ? Math.round((printingPrice! + codInfo!.cashFee) * 100) / 100 : (sums?.total ?? null);
+  // Guest and signed-in totals from the server (first-order discount), refreshed after sign-in
+  const printingPaise = printingPrice === null ? null : Math.round(printingPrice * 100);
+  const deliveryPaise = Math.round(shownDelivery * 100);
+  const deliveryByShop = delivery.type === 'delivery' && speed === 'shop';
+  useEffect(() => {
+    if (printingPaise === null || authLoading) {
+      setQuote(null);
+      return;
+    }
+    let stale = false;
+    const qs = new URLSearchParams({ printing: String(printingPaise), delivery: String(deliveryPaise), deliveryByShop: deliveryByShop ? '1' : '0', paymentMethod: usingCod ? 'cod' : 'online' });
+    fetch(`/api/checkout/quote?${qs}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!stale) setQuote(data?.success ? data : null);
+      })
+      .catch(() => {
+        if (!stale) setQuote(null);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [printingPaise, deliveryPaise, deliveryByShop, usingCod, isAuthenticated, authLoading]);
+  const discountPaise = isAuthenticated && !usingCod && quote?.signedIn.eligible === true ? quote.signedIn.discountPaise : 0;
+  const discountActive = discountPaise > 0;
+  const shownFee = usingCod ? codInfo!.cashFee : discountActive ? quote!.signedIn.fee / 100 : (sums?.fee ?? 0);
+  const shownTotal = usingCod ? Math.round((printingPrice! + codInfo!.cashFee) * 100) / 100 : discountActive ? quote!.signedIn.total / 100 : (sums?.total ?? null);
+  const fullTotal = sums?.total ?? null;
 
   // ── Cart ───────────────────────────────────────────────────────────
   const addAllToCart = async () => {
@@ -672,19 +704,25 @@ function OrderPageContent() {
     window.location.assign(url);
   };
 
-  const pay = async () => {
-    if (!isAuthenticated) {
-      setAuthMode('signin');
-      setAuthOpen(true);
-      return;
-    }
+  const openSignIn = () => {
+    setAuthMode('signin');
+    setAuthOpen(true);
+  };
+  /** Pay signed in, or (signed out) as a guest with name and phone. */
+  const pay = async (guest?: GuestDetails) => {
+    const asGuest = !isAuthenticated && Boolean(guest);
+    if (!isAuthenticated && !asGuest) return openSignIn();
     if (problem) return toast.error(problem);
-    if (!customer.phone || customer.phone.replace(/\D/g, '').length < 10) {
+    if (asGuest && usingCod) return openSignIn();
+    if (!asGuest && (!customer.phone || customer.phone.replace(/\D/g, '').length < 10)) {
       setPhoneOpen(true);
       return;
     }
     setPaying(true);
+    setPayingAs(asGuest ? 'guest' : 'account');
     try {
+      // Signed out: one guest upload id for all files (httpOnly cookie)
+      if (asGuest) await fetch('/api/guest/session', { method: 'POST' }).catch(() => undefined);
       const list = filesRef.current;
 
       // 1. Check if any file failed to upload
@@ -721,7 +759,7 @@ function OrderPageContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           idempotencyKey: checkoutKey.current,
-          customerInfo: customer,
+          ...(asGuest ? { guest } : { customerInfo: customer }),
           files: list.map((f) => ({
             receipt: receipts.current.get(f.id),
             pageSize: f.pageSize,
@@ -746,7 +784,7 @@ function OrderPageContent() {
             ...(delivery.type === 'pickup' && scheduledSlot ? { scheduledSlot } : {}),
           },
           expectedDate: scheduledSlot ? scheduledSlot.date : new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10),
-          paymentMethod: usingCod ? 'cod' : 'online',
+          paymentMethod: usingCod && !asGuest ? 'cod' : 'online',
         }),
       });
       const data = await res.json().catch(() => ({ success: false, error: 'Unexpected response from the server' }));
@@ -763,9 +801,12 @@ function OrderPageContent() {
         return;
       }
 
+      // Guest: keep the private order link on this device (shown in My orders)
+      if (data.guestToken && data.orderId) rememberGuestOrder(data.orderId, data.guestToken);
       // 5. The server's price is final; ask again if it differs from what was shown
       const total = (data.amounts?.total ?? 0) / 100;
-      if (sums && Math.abs(total - sums.total) >= 1) {
+      const expected = asGuest ? (quote ? quote.guest.total / 100 : sums?.total) : shownTotal;
+      if (expected !== null && expected !== undefined && Math.abs(total - expected) >= 1) {
         setPriceChange({ orderId: data.orderId, total, paymentUrl: data.paymentUrl });
         return;
       }
@@ -774,6 +815,7 @@ function OrderPageContent() {
       toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
     } finally {
       setPaying(false);
+      setPayingAs(null);
     }
   };
 
@@ -893,6 +935,12 @@ function OrderPageContent() {
         <dt className="flex items-center gap-1.5 text-muted-foreground"><Truck className="size-4" aria-hidden />{delivery.type === 'delivery' ? 'Delivery' : 'Pickup'}</dt>
         <dd className="tabular-nums">{delivery.type === 'pickup' ? 'Free' : deliveryCharge === null ? 'Choose' : rupees(deliveryCharge)}</dd>
       </div>
+      {discountActive ? (
+        <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400" data-testid="discount-row">
+          <dt>First-order discount</dt>
+          <dd className="tabular-nums">−{rupees(discountPaise / 100)}</dd>
+        </div>
+      ) : null}
       {sums && (!usingCod || shownFee > 0) ? (
         <div className="flex items-center justify-between gap-2">
           <dt className="text-muted-foreground">{usingCod ? 'Cash handling fee' : 'Processing fee (3%)'}</dt>
@@ -954,7 +1002,7 @@ function OrderPageContent() {
   );
 
   const payButton = (
-    <Button size="lg" className="h-12 w-full text-base" onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>
+    <Button size="lg" className="h-12 w-full text-base" onClick={() => pay()} disabled={paying || (isAuthenticated && Boolean(problem))}>
       {paying ? <Loader2 className="animate-spin" /> : <Lock />}
       {payLabel}
     </Button>
@@ -976,7 +1024,14 @@ function OrderPageContent() {
     ) : active === 'options' ? (
       <Button onClick={continueFromOptions} disabled={!stepState.filesOk || !files.length}>Continue<ArrowRight aria-hidden /></Button>
     ) : (
-      <Button onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>{paying ? <Loader2 className="animate-spin" /> : null}{payLabel}</Button>
+      isAuthenticated ? (
+        <Button onClick={() => pay()} disabled={paying || Boolean(problem)}>{paying ? <Loader2 className="animate-spin" /> : null}{payLabel}</Button>
+      ) : (
+        // Signed out: the two ways to pay are in step 4 (sign in, or pay as a guest)
+        <Button onClick={() => (usingCod ? openSignIn() : document.getElementById('pay-options')?.scrollIntoView({ behavior: 'smooth', block: 'center' }))} disabled={paying}>
+          {paying ? <Loader2 className="animate-spin" /> : null}{usingCod ? 'Sign in for cash' : 'Choose how to pay'}
+        </Button>
+      )
     );
   const mobileHint =
     active === 'shop'
@@ -1276,12 +1331,40 @@ function OrderPageContent() {
                       <Separator />
                       <div className="flex items-baseline justify-between">
                         <span className="font-medium">Total</span>
-                        {totalText ? <span className="text-2xl font-semibold tabular-nums" data-testid="order-total">{totalText}</span> : <span className="text-sm text-muted-foreground">Calculating…</span>}
+                        {totalText ? (
+                          <span className="flex items-baseline gap-2">
+                            {discountActive && fullTotal !== null ? (
+                              <s className="text-sm tabular-nums text-muted-foreground" data-testid="order-full-total" aria-label={`was ${rupees(fullTotal)}`}>{rupeesExact(Math.round(fullTotal * 100))}</s>
+                            ) : null}
+                            <span className="text-2xl font-semibold tabular-nums" data-testid="order-total">{totalText}</span>
+                          </span>
+                        ) : <span className="text-sm text-muted-foreground">Calculating…</span>}
                       </div>
-                      <div className="space-y-2 max-lg:hidden">
-                        {payButton}
-                        {isAuthenticated && problem ? <p className="text-center text-xs text-muted-foreground">{problem}</p> : null}
-                      </div>
+                      {discountActive && quote ? (
+                        <p className="text-xs text-emerald-700 dark:text-emerald-400" data-testid="discount-note">
+                          {discountBadge(discountPaise, quote.signedIn.percent, quote.signedIn.capped)} · first-order discount for signing in
+                        </p>
+                      ) : null}
+                      {isAuthenticated ? (
+                        <div className="space-y-2 max-lg:hidden">
+                          {payButton}
+                          {problem ? <p className="text-center text-xs text-muted-foreground">{problem}</p> : null}
+                        </div>
+                      ) : usingCod ? (
+                        <div className="space-y-2" data-testid="cod-signin-note">
+                          <p className="text-sm">Cash on pickup needs sign-in, so the shop can confirm the order with you in chat. Sign in to place a cash order, or choose Razorpay to pay online without signing in.</p>
+                          <Button size="lg" className="h-11 w-full" onClick={openSignIn}>Sign in for cash on pickup</Button>
+                        </div>
+                      ) : (
+                        <PayChoiceCards
+                          quote={quote}
+                          fallbackTotal={sums ? Math.round(sums.total * 100) : null}
+                          paying={payingAs}
+                          problem={problem}
+                          onSignIn={openSignIn}
+                          onGuestPay={(g) => void pay(g)}
+                        />
+                      )}
                       <p className="text-xs text-muted-foreground">
                         {usingCod
                           ? 'Cash on Pickup: confirm your order in chat with the shop, then pay cash at the counter when you collect. The shop confirms your payment.'

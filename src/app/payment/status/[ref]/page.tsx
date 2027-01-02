@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { savePending } from '@/lib/templates/pending';
+import { guestTokenFor, orderIdOfReference } from '@/lib/guest/deviceOrders';
 import { CheckCircle2, CircleAlert, Clock, Loader2, RotateCcw, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -42,10 +43,14 @@ export default function PaymentStatusPage() {
   const [error, setError] = useState<string | null>(null);
   const [waitedTooLong, setWaitedTooLong] = useState(false);
   const started = useRef(Date.now());
+  // Guest checkout: the private order link token kept on this device
+  const [guestToken, setGuestToken] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/payments/${encodeURIComponent(ref)}`, { cache: 'no-store' });
+      const token = authStatus === 'unauthenticated' ? guestTokenFor(orderIdOfReference(ref)) : null;
+      setGuestToken(token);
+      const res = await fetch(`/api/payments/${encodeURIComponent(ref)}`, { cache: 'no-store', headers: token ? { 'x-guest-token': token } : undefined });
       if (res.status === 401) return setError('Please sign in to see this payment.');
       if (res.status === 404) return setError('We could not find this payment.');
       const data = await res.json();
@@ -55,11 +60,11 @@ export default function PaymentStatusPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load the payment');
     }
-  }, [ref]);
+  }, [ref, authStatus]);
 
   useEffect(() => {
     if (authStatus === 'loading') return;
-    if (authStatus === 'unauthenticated') {
+    if (authStatus === 'unauthenticated' && !guestTokenFor(orderIdOfReference(ref))) {
       router.replace(`/auth/signin?callbackUrl=${encodeURIComponent(`/payment/status/${ref}`)}`);
       return;
     }
@@ -98,6 +103,13 @@ export default function PaymentStatusPage() {
     }
   }, [payment, fromChat, chatId, router]);
 
+  // Guests: once paid, go to the private order link (status and pickup code)
+  const guestOrderHref = guestToken && payment?.orderId ? `/orders/${encodeURIComponent(payment.orderId)}?t=${encodeURIComponent(guestToken)}` : null;
+  useEffect(() => {
+    if (!guestOrderHref || payment?.status !== 'paid') return;
+    const t = setTimeout(() => router.replace(guestOrderHref), 1500);
+    return () => clearTimeout(t);
+  }, [guestOrderHref, payment?.status, router]);
   const continueTemplate = () => {
     if (!payment?.templateId) return;
     savePending({ templateId: payment.templateId, formData: (payment.formData ?? {}) as Record<string, string>, paymentRef: payment.referenceId });
@@ -135,10 +147,12 @@ export default function PaymentStatusPage() {
             </CardHeader>
             {payment.purpose === 'print_order' ? (
               <>
-                <CardContent className="text-sm text-muted-foreground">We’ve sent your order to the print shop and emailed your invoice.</CardContent>
+                <CardContent className="text-sm text-muted-foreground">{guestToken ? 'We’ve sent your order to the print shop. Taking you to your order and pickup code…' : 'We’ve sent your order to the print shop and emailed your invoice.'}</CardContent>
                 <CardFooter>
                   {chatId ? (
                     <Button asChild><Link href={`/chat/${encodeURIComponent(chatId)}`}>Back to the chat</Link></Button>
+                  ) : guestOrderHref ? (
+                    <Button asChild><Link href={guestOrderHref}>View your order and pickup code</Link></Button>
                   ) : (
                     <Button asChild><Link href="/my-orders">View my orders</Link></Button>
                   )}
