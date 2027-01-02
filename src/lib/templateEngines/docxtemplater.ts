@@ -201,7 +201,7 @@ export const docxtemplaterEngine: TemplateEngine = {
     return dropOuterNames(toFields(parts, invertedNames(parts)));
   },
   async fill(buffer, data: FillData) {
-    const { zip, doc } = prepare(buffer);
+    const { doc } = prepare(buffer);
     const clean = sanitize(data ?? {}) as Record<string, unknown>;
     try {
       doc.render(clean);

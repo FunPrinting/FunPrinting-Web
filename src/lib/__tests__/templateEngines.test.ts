@@ -8,7 +8,6 @@ import { makePng } from '../../../scripts/test-corpus/cases';
 import { storyText } from '../../../scripts/test-corpus/checks';
 
 const adv = getEngine('docxtemplater');
-const classic = getEngine('classic');
 const p = (...runs: Array<string | TextRun>) => new Paragraph({ children: runs.map((r) => (typeof r === 'string' ? new TextRun(r) : r)) });
 const cell = (text: string) => new TableCell({ children: [p(text)], width: { size: 3000, type: WidthType.DXA } });
 const docOf = (children: Array<Paragraph | Table>, header?: Paragraph[]) =>
