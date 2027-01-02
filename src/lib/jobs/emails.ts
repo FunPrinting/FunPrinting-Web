@@ -117,6 +117,8 @@ export function sendPickupBroadcastEmail(opts: {
   deliveryNumber?: string;
   message: string;
   orderUrl: string;
+  /** Google Maps directions to the pickup point (see lib/maps/directions), when it has a location. */
+  directionsUrl?: string | null;
 }) {
   return send(
     opts.to,
@@ -126,7 +128,11 @@ export function sendPickupBroadcastEmail(opts: {
       `<p>Hi ${escape(opts.name)},</p>
       <p><b>${escape(opts.shop)}</b> sent an update regarding your order <b>#${escape(opts.orderId)}</b>${opts.deliveryNumber ? ` (Tag <b>#${escape(opts.deliveryNumber)}</b>)` : ''} at <b>${escape(opts.pickupPoint)}</b>:</p>
       <blockquote style="margin:14px 0;padding:12px 16px;background:#f3f4f6;border-left:4px solid #4f46e5;border-radius:4px;white-space:pre-wrap">${escape(opts.message)}</blockquote>
-      <p><a href="${opts.orderUrl}" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Open Order & Chat with Shop</a></p>`
+      <p><a href="${opts.orderUrl}" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Open Order & Chat with Shop</a>${
+        opts.directionsUrl
+          ? ` <a href="${escape(opts.directionsUrl)}" style="display:inline-block;margin-left:8px;border:1px solid #4f46e5;color:#4f46e5;padding:9px 17px;border-radius:8px;text-decoration:none">Get directions</a>`
+          : ''
+      }</p>`
     )
   );
 }

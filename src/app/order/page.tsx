@@ -10,6 +10,9 @@ import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
 import { DeliveryChooser, type DeliveryAddress, type DeliverySpeedChoice } from '@/components/order/DeliveryChooser';
 import { ShopPicker, type ShopChoice } from '@/components/order/ShopPicker';
+import { GetThere } from '@/components/maps/GetThere';
+import { fromGeoJson } from '@/lib/maps/helpers';
+import { hasDestination } from '@/lib/maps/directions';
 import { PayChoiceCards, rupeesExact, type CheckoutQuote } from '@/components/order/PayChoiceCards';
 import { discountBadge } from '@/lib/order/discountBadge';
 import { rememberGuestOrder } from '@/lib/guest/deviceOrders';
@@ -455,7 +458,7 @@ function OrderPageContent() {
         if (stale) return;
         if (!data?.success) throw new Error(data?.error);
         const s = data.shop;
-        setShop({ id: s.partnerId, shopId: s.id, code: s.code, name: s.name, address: [s.address?.street, s.address?.city].filter(Boolean).join(', ') || undefined });
+        setShop({ id: s.partnerId, shopId: s.id, code: s.code, name: s.name, address: [s.address?.street, s.address?.city].filter(Boolean).join(', ') || undefined, point: fromGeoJson(s.location?.coordinates) ?? undefined });
         if (Array.isArray(data.products)) setShopSeed({ code: s.code, products: data.products });
         setShopFromLink('pinned');
         if (shopRequest.n > 0 && activeRef.current === 'shop') goTo(filesRef.current.length ? 'options' : 'files');
@@ -835,6 +838,14 @@ function OrderPageContent() {
     : 'Pay';
   // ── Layout ─────────────────────────────────────────────────────────
   const shopName = shop ? (shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name) : null;
+  /** Where the customer collects the order ("Shop address" / "Pickup Point · …" are list placeholders, not addresses). */
+  const pickupPlace = shop
+    ? {
+        name: shop.deliveryPoint || shop.name,
+        address: shop.deliveryPoint || !shop.address || shop.address === 'Shop address' ? undefined : shop.address,
+        point: shop.point ?? null,
+      }
+    : null;
   const priceLine = shopPriceLine(shopProducts, shop?.colorRate);
   const chatHref = shop?.code ? `/chat?shop=${encodeURIComponent(shop.code)}` : '/chat';
   const totalText = shownTotal !== null ? rupees(shownTotal) : null;
@@ -1219,6 +1230,7 @@ function OrderPageContent() {
                     ) : priceLine ? (
                       <p className="mt-3 border-t border-primary/15 pt-3 text-sm text-foreground/80" data-testid="shop-prices">{priceLine}</p>
                     ) : null}
+                    {pickupPlace ? <GetThere {...pickupPlace} className="mt-3" /> : null}
                   </div>
                 ) : (
                   <div className="flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
@@ -1322,6 +1334,15 @@ function OrderPageContent() {
                           value={scheduledSlot}
                           onChange={setScheduledSlot}
                         />
+                        {pickupPlace && hasDestination(pickupPlace) ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/20 p-3" data-testid="pickup-get-there">
+                            <p className="min-w-0 text-sm">
+                              <span className="flex items-center gap-1.5 font-medium"><MapPin className="size-4 shrink-0 text-primary" aria-hidden />Collect at {pickupPlace.name}</span>
+                              {pickupPlace.address ? <span className="block truncate text-muted-foreground">{pickupPlace.address}</span> : null}
+                            </p>
+                            <GetThere {...pickupPlace} />
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                     <Separator />

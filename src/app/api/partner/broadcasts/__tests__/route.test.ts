@@ -40,7 +40,10 @@ import { GET, POST } from '@/app/api/partner/broadcasts/route';
 const PARTNER = {
   _id: 'partner_1',
   businessName: 'North Gate Prints',
-  deliveryPoints: [{ name: 'Gate 1', isActive: true }, { name: 'Library', isActive: false }],
+  deliveryPoints: [
+    { name: 'Gate 1', isActive: true, location: { type: 'Point', coordinates: [77.5946, 12.9716] } },
+    { name: 'Library', isActive: false },
+  ],
 };
 
 describe('/api/partner/broadcasts', () => {
@@ -128,6 +131,12 @@ describe('/api/partner/broadcasts', () => {
     });
     expect(mocks.appendChatMessage).toHaveBeenCalledTimes(2);
     expect(mocks.sendPickupBroadcastEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.sendPickupBroadcastEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'asha@example.com',
+        directionsUrl: 'https://www.google.com/maps/dir/?api=1&destination=12.971600,77.594600&travelmode=driving',
+      })
+    );
     expect(mocks.broadcastCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         partnerId: 'partner_1',

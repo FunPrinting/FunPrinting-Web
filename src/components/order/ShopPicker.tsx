@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import FpMap from '@/components/maps/FpMap';
-import { deliveryPointMarkerId, partnersToMarkers, shopMarkerId } from '@/lib/maps/helpers';
+import { locationRates, ShopDetailCard } from './ShopDetailCard';
+import { deliveryPointMarkerId, fromGeoJson, partnersToMarkers, shopMarkerId, type LatLng } from '@/lib/maps/helpers';
 
 /** What a shop offers for home delivery (from /api/partners/nearby). */
 export interface ShopDeliverySummary {
@@ -29,6 +30,8 @@ export interface ShopChoice {
   delivery?: ShopDeliverySummary;
   distance?: number;
   address?: string;
+  /** Where to collect the order (the shop, or the delivery point), when known. */
+  point?: LatLng;
   /** Rupees per colour A4 page, from the shop list (when known). */
   colorRate?: number;
   /** The partner's prices from the shop list (when known), for the file suggestions' prices. */
@@ -84,6 +87,8 @@ export interface PickupLocationItem {
   partnerName: string;
   name: string;
   address: string;
+  /** The location's coordinates, when known. */
+  point?: LatLng;
   contactNumber?: string;
   deliveryPoint?: string;
   distance?: number;
@@ -116,6 +121,7 @@ const toChoice = (loc: PickupLocationItem): ShopChoice => ({
   delivery: loc.delivery,
   distance: loc.distance,
   address: loc.address,
+  point: loc.point,
   colorRate: colorRateOf(loc.pricing),
   pricing: loc.pricing ?? undefined,
 });
@@ -220,6 +226,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
             partnerName: s.businessName,
             name: shop.name,
             address: [shop.address?.street, shop.address?.city].filter(Boolean).join(', ') || shopAddr || 'Shop address',
+            point: fromGeoJson(shop.location?.coordinates) ?? fromGeoJson(s.location?.coordinates) ?? undefined,
             contactNumber: shop.phone || s.phoneNumbers?.[0],
             deliveryPoint: undefined,
             distance: shop.distance,
@@ -238,6 +245,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           partnerName: s.businessName,
           name: s.businessName,
           address: shopAddr || 'Shop address',
+          point: fromGeoJson(s.location?.coordinates) ?? undefined,
           contactNumber: s.phoneNumbers?.[0],
           deliveryPoint: undefined,
           distance: s.distance,
@@ -259,6 +267,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           partnerName: s.businessName,
           name: dp.name,
           address: `Pickup Point · Delivered by ${s.businessName}`,
+          point: fromGeoJson(dp.location?.coordinates) ?? undefined,
           contactNumber: dp.contactNumber,
           deliveryPoint: dp.name,
           distance: dp.distance,
@@ -299,6 +308,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           delivery: value.delivery ?? selectedLoc.delivery,
           distance: selectedLoc.distance,
           address: selectedLoc.address,
+          point: selectedLoc.point,
           colorRate: colorRateOf(selectedLoc.pricing),
           pricing: selectedLoc.pricing ?? undefined,
         },
@@ -311,6 +321,18 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
   const chooseLocation = (loc: PickupLocationItem) => {
     onChange(toChoice(loc), loc.calculatedPrice ?? null);
   };
+  // The pin tapped on the map: its full details show over the map until closed
+  const [mapFocusKey, setMapFocusKey] = useState<string | null>(null);
+  const mapFocus = mapFocusKey ? allLocations.find((l) => l.key === mapFocusKey) ?? null : null;
+  const priceOf = (loc: PickupLocationItem) => ({
+    text:
+      loc.calculatedPrice !== undefined
+        ? `₹${loc.calculatedPrice}`
+        : files.length === 0
+        ? `From ₹${locationRates(loc)[0][1]}`
+        : '—',
+    note: files.length === 0 ? 'per page' : 'printing',
+  });
 
   // Map markers: one per shop; a partner's delivery points hang off its first shop
   const mapPartners = useMemo(
@@ -402,10 +424,21 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
             const target = allLocations.find(
               (l) => l.mapId === marker.refId && (marker.deliveryPoint ? l.deliveryPoint === marker.deliveryPoint : l.type === 'shop')
             );
-            if (target) chooseLocation(target);
+            // Show the full details first; "Choose this shop" in the card picks it
+            if (target) setMapFocusKey(target.key);
           }}
-          ariaLabel="Map of pickup locations. Choose a pin to pick that location."
+          ariaLabel="Map of pickup locations. Choose a pin to see that location's details."
           fallbackAddress={selectedLoc?.address}
+          overlay={mapFocus ? (
+          <ShopDetailCard
+            loc={mapFocus}
+            selected={sameLocation(mapFocus, value)}
+            priceText={priceOf(mapFocus).text}
+            priceNote={priceOf(mapFocus).note}
+            onChoose={() => chooseLocation(mapFocus)}
+            onClose={() => setMapFocusKey(null)}
+          />
+          ) : null}
         />
       ) : shops === null ? (
         <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
@@ -537,11 +570,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
                 {expanded ? (
                   <div className="space-y-3 border-t bg-muted/30 p-4 text-xs">
                     <dl className="grid grid-cols-3 gap-2">
-                      {[
-                        ['B&W page', loc.pricing?.printing?.a4?.blackAndWhite?.singleSided ?? loc.pricing?.perPageBW ?? FALLBACK_PRICING.perPageBW],
-                        ['Colour page', loc.pricing?.printing?.a4?.color?.singleSided ?? loc.pricing?.perPageColor ?? FALLBACK_PRICING.perPageColor],
-                        ['Binding', typeof loc.pricing?.binding === 'number' ? loc.pricing.binding : (loc.pricing?.binding?.spiral ?? FALLBACK_PRICING.binding)],
-                      ].map(([k, v]) => (
+                      {locationRates(loc).map(([k, v]) => (
                         <div key={k} className="rounded-lg border bg-background p-2.5">
                           <dt className="text-muted-foreground">{k}</dt>
                           <dd className="font-semibold text-sm">₹{v}</dd>

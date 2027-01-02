@@ -24,6 +24,8 @@ import { cn } from '@/lib/utils';
 import { resolvePreviewKind } from '@/lib/order/preview';
 import { OrderChatCard } from '@/components/chat/OrderChatCard';
 import { DocumentPreview } from '@/components/order/DocumentPreview';
+import { GetThere } from '@/components/maps/GetThere';
+import { fromGeoJson } from '@/lib/maps/helpers';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -465,11 +467,10 @@ export function OrderDetailView({
                   : partner?.location?.coordinates?.length === 2
                     ? partner.location.coordinates
                     : null;
-              const pickupMapUrl =
-                delivery.pickupLocation?.gmapLink ||
-                (pickupCoords && (pickupCoords[0] || pickupCoords[1])
-                  ? `https://www.google.com/maps/search/?api=1&query=${pickupCoords[1]},${pickupCoords[0]}`
-                  : null);
+              const pickupPoint = fromGeoJson(pickupCoords);
+              /** A map link the shop set for this pickup location (may be a short link we cannot parse). */
+              const customMapUrl = delivery.pickupLocation?.gmapLink || null;
+              const pickupName = delivery.pickupLocation?.name || delivery.partnerDeliveryPoint || partner?.businessName;
               const pickupPlace =
                 delivery.pickupLocation?.name ||
                 delivery.partnerDeliveryPoint ||
@@ -509,9 +510,19 @@ export function OrderDetailView({
                       <Row label="Handover">Collected ({formatDate(String(order.deliveryVerifiedAt), 'short')})</Row>
                     ) : null}
                   </dl>
-                  {pickupMapUrl ? (
+                  {pickupPoint || pickupAddr ? (
+                    <div className="mt-3 space-y-2 rounded-lg border bg-muted/30 p-3" data-testid="get-there-row">
+                      <p className="flex items-center gap-1.5 text-sm font-medium"><MapPin className="size-4 text-primary" aria-hidden />Get there</p>
+                      <GetThere name={pickupName} address={pickupAddr} point={pickupPoint} />
+                      {customMapUrl ? (
+                        <a href={customMapUrl} target="_blank" rel="noopener noreferrer" className="inline-block text-xs font-medium text-primary underline-offset-4 hover:underline">
+                          Open the shop&rsquo;s map link
+                        </a>
+                      ) : null}
+                    </div>
+                  ) : customMapUrl ? (
                     <Button asChild variant="outline" size="sm" className="mt-3">
-                      <a href={pickupMapUrl} target="_blank" rel="noopener noreferrer"><MapPin />Open in Google Maps</a>
+                      <a href={customMapUrl} target="_blank" rel="noopener noreferrer"><MapPin />Open in Google Maps</a>
                     </Button>
                   ) : null}
                 </>
