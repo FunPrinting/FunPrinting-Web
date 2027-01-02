@@ -65,6 +65,8 @@ export async function GET(
         placeholders: template.placeholders,
         formSchema,
         isPublic: template.isPublic,
+        // Watermarked page-1 image (public: it is not the product)
+        previewUrl: template.previewUrl || null,
         createdByType: template.createdByType,
         createdByName: template.createdByName,
         isPaid: template.isPaid || false,

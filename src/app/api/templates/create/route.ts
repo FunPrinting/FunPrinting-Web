@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { schedulePreview } from '@/lib/previews/templatePreview';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import { uploadFile } from '@/lib/storage';
@@ -337,6 +338,8 @@ export async function POST(request: NextRequest) {
     console.log(`[CREATE] Verified saved formSchema count:`, savedTemplate?.formSchema?.length || 0);
     console.log(`[CREATE] Verified saved formSchema keys:`, savedTemplate?.formSchema?.map((f: any) => f.key) || []);
 
+    // Card preview (page 1, watermarked) after the response, so saving isn't slowed down
+    schedulePreview(templateId);
     return NextResponse.json({
       success: true,
       templateId: templateId,

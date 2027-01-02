@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { use, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { ArrowLeft, CircleAlert, FileText, Loader2, Lock, Pencil } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Eye, FileText, Loader2, Lock, Pencil } from 'lucide-react';
 import { startTemplateCheckout } from '@/lib/payments/client';
 import { withProcessingFee } from '@/lib/payments/money';
 import { categoryLabel, priceLabel } from '@/lib/templates';
@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
@@ -40,6 +41,8 @@ interface Template {
   allowFreeDownload: boolean;
   /** Signed-in creator (or admin): no payment needed. */
   isOwner?: boolean;
+  /** Watermarked page-1 image of the blank template. */
+  previewUrl?: string | null;
 }
 
 const inputType = (t: string) => (['email', 'tel', 'date', 'number'].includes(t) ? t : 'text');
@@ -56,6 +59,8 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
+  // "Preview my first page": an object URL of the watermarked PNG
+  const [preview, setPreview] = useState<{ open: boolean; url?: string; loading?: boolean; error?: string }>({ open: false });
 
   useEffect(() => {
     // Wake our converter so the first Generate doesn't wait for LibreOffice to start
@@ -121,6 +126,21 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
     }
   };
 
+  const showPreview = async () => {
+    if (!signedIn) return setAuthOpen(true);
+    if (preview.url) URL.revokeObjectURL(preview.url);
+    setPreview({ open: true, loading: true });
+    try {
+      const res = await fetch(`/api/templates/${encodeURIComponent(template.id)}/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ formData: values }) });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(res.status === 429 ? 'You’ve made a lot of previews. Please wait a few minutes.' : data.error || 'We couldn’t make the preview.');
+      }
+      setPreview({ open: true, url: URL.createObjectURL(await res.blob()) });
+    } catch (e) {
+      setPreview({ open: true, error: e instanceof Error ? e.message : 'We couldn’t make the preview.' });
+    }
+  };
   const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
 
   return (
@@ -134,6 +154,10 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
         <div className="flex gap-1.5"><Badge variant="secondary">{categoryLabel(template.category)}</Badge><Badge variant={paid ? 'default' : 'outline'}>{priceLabel(template)}</Badge></div>
       </div>
       {ownerFree ? <p className="mt-3 text-sm text-muted-foreground">Free for you as the creator.</p> : null}
+      {template.previewUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- stored preview on our storage host
+        <img src={template.previewUrl} alt={`First page of ${template.name}`} width={600} loading="lazy" className="mt-6 w-full max-w-xs rounded-lg border bg-white shadow-sm" />
+      ) : null}
 
       {review ? (
         <Card className="mt-8">
@@ -187,11 +211,24 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
           </Card>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <Button type="submit" size="lg">{!signedIn ? 'Sign in to continue' : paid ? 'Review and pay' : 'Create my document'}</Button>
+            <Button type="button" variant="outline" size="lg" onClick={showPreview} disabled={preview.loading}>{preview.loading ? <Loader2 className="animate-spin" /> : <Eye />}Preview my first page</Button>
             {!signedIn ? <p className="text-sm text-muted-foreground">You need an account to create documents. Your answers are kept while you sign in.</p> : null}
           </div>
         </form>
       )}
 
+      <Dialog open={preview.open} onOpenChange={(open) => setPreview((p) => ({ ...p, open }))}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Preview of your first page</DialogTitle>
+            <DialogDescription>Made from the details above. The watermark is not on your document.</DialogDescription>
+          </DialogHeader>
+          {preview.loading ? <div className="grid place-items-center py-16"><Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Making the preview" /></div> : null}
+          {preview.error ? <Alert variant="destructive" role="alert"><AlertDescription>{preview.error}</AlertDescription></Alert> : null}
+          {/* eslint-disable-next-line @next/next/no-img-element -- blob: URL */}
+          {preview.url ? <img src={preview.url} alt="Preview of the first page with your details" className="max-h-[70vh] w-full rounded border bg-white object-contain" /> : null}
+        </DialogContent>
+      </Dialog>
       <InlineAuthModal
         isOpen={authOpen}
         onClose={() => setAuthOpen(false)}

@@ -8,6 +8,8 @@ export interface IDynamicTemplate {
   category: string;
   pdfUrl: string;
   wordUrl?: string; // URL to the Word template file in cloud storage
+  /** Page-1 PNG with the preview watermark (src/lib/previews), made after create / file update. */
+  previewUrl?: string;
   wordContent?: any; // JSON structure for backward compatibility
   placeholders: string[];
   formSchema?: any[]; // Form schema for dynamic form generation
@@ -67,6 +69,10 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     required: true
   },
   wordUrl: {
+    type: String,
+    required: false
+  },
+  previewUrl: {
     type: String,
     required: false
   },

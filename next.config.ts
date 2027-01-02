@@ -14,7 +14,8 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_RELEASE: (process.env.VERCEL_GIT_COMMIT_SHA || process.env.APP_RELEASE || '').slice(0, 12),
   },
   // Packages that must run as plain Node modules on the server
-  serverExternalPackages: ['mongoose', 'pino'],
+  // @napi-rs/canvas is a native addon; pdf.js loads its worker module at runtime (template previews)
+  serverExternalPackages: ['mongoose', 'pino', '@napi-rs/canvas', 'pdfjs-dist'],
   // Non-Turbopack builds: keep Node built-ins out of client bundles
   webpack: (config, { isServer }) => {
     if (!isServer) {

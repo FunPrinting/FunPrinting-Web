@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { schedulePreview } from '@/lib/previews/templatePreview';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
@@ -139,6 +140,8 @@ export async function POST(
       console.log(`✅ Template ${templateId} file updated successfully with ${placeholders.length} placeholders`);
     }
 
+    // Card preview (page 1, watermarked) after the response, so saving isn't slowed down
+    schedulePreview(templateId);
     return NextResponse.json({
       success: true,
       message: 'Template file updated successfully',

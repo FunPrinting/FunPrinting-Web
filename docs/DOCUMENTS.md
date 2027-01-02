@@ -42,10 +42,38 @@ Page counts for uploads (`src/lib/uploads/pageCount.ts`) and print-ready uploads
 
 `warmConverter()` sends `GET ${GOTENBERG_URL}/health` (no auth, 5 s timeout, never throws). The template fill page calls `POST /api/templates/warm` on load (rate limited: 10 per minute per IP), which answers 202 at once and runs the warm-up in `after()`, so LibreOffice is running when the user clicks Generate.
 
+## Template previews (`src/lib/previews/`)
+
+Page 1 as a PNG about 600 px wide, with a diagonal, semi-transparent "FunPrinting preview"
+watermark burned into the pixels (`watermark.ts`).
+
+**How it renders**: Word → PDF with `docxToPdf` (our Gotenberg first), then page 1 is drawn
+on the server with pdf.js (`pdfjs-dist`, already a dependency) onto an `@napi-rs/canvas`
+canvas (`render.ts`). Gotenberg can't do this step: its LibreOffice route only outputs PDF
+and its PDF engines route only merges/converts PDFs, so an image renderer is needed on our
+side either way. `@napi-rs/canvas` (the one added dependency; pdf.js already listed it as
+optional) ships prebuilt binaries for linux-x64-gnu (Vercel) and arm64, with no system
+libraries; it and `pdfjs-dist` are in `serverExternalPackages`. pdf.js's worker module is
+imported in-process, so no worker file has to be found at runtime.
+
+| What | When | Stored |
+|---|---|---|
+| Card preview (`templatePreview.ts`) | In `after()` on `POST /api/templates/create` and `POST /api/templates/[id]/update-file`, so saving is not slowed | Storage layer, `templates/previews/<id>/`, URL in `DynamicTemplate.previewUrl`; the previous image is deleted. On failure: logged, no preview |
+| Live preview `POST /api/templates/[id]/preview { formData }` | "Preview my first page" on the fill page | Not stored: the PNG is the response (`Cache-Control: private, no-store`) |
+
+Live preview access: signed-in users, 10 per 10 minutes each (`templatePreviewRateLimit`);
+private templates only for their creator or an admin (404 otherwise); paid templates are
+allowed without a purchase because the image is watermarked and shows page 1 only. Errors:
+401, 404, 413 (answers over 50 KB), 429, 503 (no converter worked).
+
+`previewUrl` is returned by `GET /api/templates/[id]` (it is not the product) and shown on
+the fill page. Listing and search cards are not changed here.
+
 ## Template routes
 
 | Route | Access | What it does |
 |---|---|---|
+| `POST /api/templates/[id]/preview` | Sign-in; rate-limited; template access | Watermarked page-1 PNG of the filled template (see Template previews) |
 | `POST /api/templates/warm` | Anyone; rate-limited | Wakes the converter (see Warm-up) |
 | `POST /api/templates/generate-fill-pdf` | Sign-in; paid templates need a purchase | Fills the Word file, returns it and a job id; the PDF is made in the background (`after()`) |
 | `GET /api/templates/generation-status/[jobId]` | The user who started the job | Progress, PDF and Word URLs (jobs last an hour) |
