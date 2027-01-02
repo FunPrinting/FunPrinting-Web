@@ -35,6 +35,8 @@ export interface FpMapProps extends Omit<FpMapInnerProps, 'onError'> {
   showSelectedCard?: boolean;
   /** Load the map right away instead of when it scrolls into view. */
   eager?: boolean;
+  /** Shown over the map, inside its box (e.g. the tapped shop's details). Hides the card under the map. */
+  overlay?: React.ReactNode;
 }
 
 /** True once the element is within 200 px of the viewport (or right away without IntersectionObserver). */
@@ -65,12 +67,13 @@ export default function FpMap({
   fallbackLabel,
   showSelectedCard,
   eager = false,
+  overlay,
   ...props
 }: FpMapProps) {
   const [failed, setFailed] = useState(false);
   const { ref, near } = useNearViewport(eager);
   const selected: FpMarker | undefined = props.selectedId ? props.markers?.find((m) => m.id === props.selectedId) : undefined;
-  const showCard = (showSelectedCard ?? Boolean(props.onMarkerClick)) && selected;
+  const showCard = !overlay && (showSelectedCard ?? Boolean(props.onMarkerClick)) && selected;
   const style = { height: typeof height === 'number' ? `${height}px` : height };
   const point = fallbackPoint ?? (props.markers?.length === 1 ? props.markers[0] : null) ?? props.pin ?? null;
   const fallback = <MapFallback address={fallbackAddress} point={point} label={fallbackLabel} style={style} className={className} />;
@@ -92,6 +95,7 @@ export default function FpMap({
             <MapSkeleton />
           )}
         </MapBoundary>
+        {overlay}
       </div>
       {showCard ? (
         <div className="flex items-start justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm" aria-live="polite">
