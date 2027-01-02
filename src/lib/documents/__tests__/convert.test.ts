@@ -167,7 +167,7 @@ describe('convertWithGotenberg request', () => {
 describe('warmConverter', () => {
   it('GETs /health and never throws', async () => {
     vi.stubEnv('GOTENBERG_URL', 'https://convert.example.com');
-    const fetchMock = vi.fn(async (_url: string) => new Response('{"status":"up"}'));
+    const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () => new Response('{"status":"up"}'));
     vi.stubGlobal('fetch', fetchMock);
     await expect(warmConverter()).resolves.toBe(true);
     expect(fetchMock.mock.calls[0][0]).toBe('https://convert.example.com/health');
