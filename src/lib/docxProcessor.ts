@@ -8,7 +8,7 @@ const MAX_XML_PART_BYTES = 30 * 1024 * 1024;
  * Throws if a part would expand beyond MAX_XML_PART_BYTES. PizZip trusts the size in the zip
  * header and inflates without a limit, so the compressed data is test-inflated with a cap first.
  */
-function assertPartSizes(zip: PizZip, paths: string[]): void {
+export function assertPartSizes(zip: PizZip, paths: string[]): void {
   for (const path of paths) {
     const data = (zip.files[path] as unknown as { _data?: { uncompressedSize?: number; compressionMethod?: string; getCompressedContent?: () => Uint8Array } })._data;
     if (!data || typeof data.getCompressedContent !== 'function') continue; // added in memory, not read from a file
@@ -52,10 +52,10 @@ export function notDocxReason(buf: Buffer): string | null {
   return 'This file is not a Word document (.docx).';
 }
 
-const DAMAGED_DOCX = 'This .docx file is damaged or incomplete. Open it in Word, save it again, and upload the new file.';
+export const DAMAGED_DOCX = 'This .docx file is damaged or incomplete. Open it in Word, save it again, and upload the new file.';
 
 /** Opens a .docx, with a user-facing DocxFileError for anything that is not a readable one. */
-function openDocx(buf: Buffer): PizZip {
+export function openDocx(buf: Buffer): PizZip {
   if (!buf || buf.length === 0) throw new DocxFileError('The file is empty.');
   const reason = notDocxReason(buf);
   if (reason) throw new DocxFileError(reason);
@@ -76,7 +76,7 @@ const DOCX_MAIN_TYPE = 'application/vnd.openxmlformats-officedocument.wordproces
  * template (.dotx/.dotm), which is what a renamed file is. Declares it as a document and drops
  * the macros, which a filled customer document should not carry anyway.
  */
-function makePlainDocx(zip: PizZip): void {
+export function makePlainDocx(zip: PizZip): void {
   const types = zip.file('[Content_Types].xml')?.asText();
   if (!types) return;
   let next = types.replace(
@@ -100,7 +100,7 @@ function makePlainDocx(zip: PizZip): void {
  * Sanitize a form value before inserting into DOCX template.
  * Strips XML-unsafe control characters (except newlines/tabs) and trims whitespace.
  */
-function sanitizeFormValue(value: unknown): unknown {
+export function sanitizeFormValue(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   // Remove characters XML 1.0 forbids: control characters (keep \t \n \r), U+FFFE/U+FFFF
   // and unpaired surrogates. Any of them makes Word refuse the whole document.
@@ -130,12 +130,12 @@ export const PLACEHOLDER_PATTERN = /\{\{\s*(\p{L}[\p{L}\p{M}\p{N}_\s.'\u2019-]*?
 /**
  * Normalize placeholder name (collapse spaces to underscores) for flexible matching.
  */
-function normalizePlaceholderName(name: string): string {
+export function normalizePlaceholderName(name: string): string {
   return name.trim().replace(/\s+/g, '_');
 }
 
 /** Escape special XML characters in replacement text. */
-function escapeXml(value: string): string {
+export function escapeXml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -152,7 +152,7 @@ function formatReplacementXml(value: string): string {
 }
 
 /** Build a case- and whitespace-normalized lookup map from form data. */
-function buildDataLookup(data: Record<string, unknown>): Map<string, string> {
+export function buildDataLookup(data: Record<string, unknown>): Map<string, string> {
   const lookup = new Map<string, string>();
   for (const [key, rawValue] of Object.entries(data)) {
     if (rawValue === undefined || rawValue === null) continue;
@@ -268,7 +268,7 @@ function paragraphSegments(xml: string): string[] {
 }
 
 /** Collect all WordprocessingML story XML paths (body, headers, footers, notes). */
-function getTargetXmlPaths(zip: PizZip): string[] {
+export function getTargetXmlPaths(zip: PizZip): string[] {
   return Object.keys(zip.files).filter(
     (filePath) =>
       filePath === 'word/document.xml' ||
@@ -284,7 +284,7 @@ function getTargetXmlPaths(zip: PizZip): string[] {
  * `{{College}}` from customXml/item1.xml even after the control's text was filled. The data
  * parts are plain XML text, so placeholders in them are replaced directly.
  */
-function fillBoundData(zip: PizZip, lookup: Map<string, string>): void {
+export function fillBoundData(zip: PizZip, lookup: Map<string, string>): void {
   const parts = Object.keys(zip.files).filter((f) => /^customXml\/item\d+\.xml$/.test(f) || /^docProps\/(core|app|custom)\.xml$/.test(f));
   assertPartSizes(zip, parts);
   for (const part of parts) {
