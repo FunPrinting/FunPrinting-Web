@@ -8,22 +8,65 @@ const PDF_URL = 'https://res.cloudinary.com/demo/raw/upload/filled.pdf';
 test.describe('templates', () => {
   test('browse and search', async ({ page }) => {
     await signIn(page, null);
+    const second = { ...TEMPLATE, id: 'tpl-2', name: 'Assignment front page', description: undefined, isPaid: true, price: 49, isMine: false, purchaseCount: 0, rank: null, isFavorite: false };
     await api(page, /\/api\/templates(\?.*)?$/, {
       success: true,
-      templates: [
-        { ...TEMPLATE, isMine: false, purchaseCount: 3, rank: 1, isFavorite: false },
-        { ...TEMPLATE, id: 'tpl-2', name: 'Assignment front page', description: undefined, isPaid: true, price: 49, isMine: false, purchaseCount: 0, rank: null, isFavorite: false },
-      ],
+      templates: [{ ...TEMPLATE, isMine: false, purchaseCount: 3, rank: 1, isFavorite: false }, second],
     });
+    const suggest = await api(page, /\/api\/templates\/suggest\?/, { success: true, suggestions: [{ id: 'tpl-2', name: 'Assignment front page', highlight: [[0, 6]] }] });
+    const searches = await api(page, /\/api\/templates\/search\?/, (req) =>
+      new URL(req.url()).searchParams.get('q') === 'Assignment front page'
+        ? { success: true, templates: [second], total: 1, nextCursor: null, didYouMean: [] }
+        : { success: true, templates: [], total: 0, nextCursor: null, didYouMean: [{ id: 'tpl-2', name: 'Assignment front page' }] }
+    );
     await page.goto('/templates');
     await expect(page.getByText('Lab cover page')).toBeVisible();
     await expect(page.getByText('₹49')).toBeVisible();
-    // A template with no description must not break search
-    await page.getByRole('searchbox').or(page.getByPlaceholder(/search/i)).first().fill('assignment');
-    await expect(page.getByText('Assignment front page')).toBeVisible();
+    // No category filter any more
+    await expect(page.getByRole('combobox', { name: 'Category' })).toHaveCount(0);
+    // "/" focuses the search box; suggestions appear as you type, matched part in bold
+    await page.locator('body').press('/');
+    const box = page.getByRole('combobox', { name: 'Search templates' });
+    await expect(box).toBeFocused();
+    await box.pressSequentially('assig');
+    const option = page.getByRole('option', { name: 'Assignment front page' });
+    await expect(option).toBeVisible();
+    await expect(option.locator('b')).toHaveText('Assign');
+    expect(suggest.at(-1)?.url).toContain('q=assig');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({ path: 'test-results/search-suggestions-1280x800.png' });
+    await page.setViewportSize({ width: 412, height: 915 });
+    await expect(option).toBeVisible();
+    await page.screenshot({ path: 'test-results/search-suggestions-412x915.png' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Keyboard: ↓ then Enter picks the suggestion → results, shareable ?q=
+    await box.press('ArrowDown');
+    await expect(box).toHaveAttribute('aria-activedescendant', /.+/);
+    await box.press('Enter');
+    await expect(page).toHaveURL(/\?q=Assignment(\+|%20)front(\+|%20)page/);
+    await expect(page.getByText('1 template for “Assignment front page”')).toBeVisible();
     await expect(page.getByText('Lab cover page')).toBeHidden();
+    expect(searches.at(-1)?.url).toContain('view=all');
+    // No results: closest names and a link to create one
+    await box.fill('asignmnt frnt');
+    await box.press('Enter');
+    await expect(page.getByRole('heading', { name: /No templates match/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Assignment front page' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Create a template' })).toBeVisible();
+    // Back button returns to the previous search
+    await page.goBack();
+    await expect(page.getByText('1 template for “Assignment front page”')).toBeVisible();
+    await expect(box).toHaveValue('Assignment front page');
+    // Clear (×) goes back to all templates; recent searches show when the box is empty
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(page).toHaveURL(/\/templates$/);
+    await expect(page.getByText('Lab cover page')).toBeVisible();
+    await expect(page.getByRole('listbox', { name: 'Recent searches' }).getByRole('option')).toHaveCount(2);
+    await page.getByRole('button', { name: 'Remove asignmnt frnt from recent searches' }).click();
+    await expect(page.getByRole('listbox', { name: 'Recent searches' }).getByRole('option')).toHaveCount(1);
+    await box.press('Escape');
+    await expect(page.getByRole('listbox', { name: 'Recent searches' })).toBeHidden();
   });
-
   test('fill a free template, get the document, and send it to the order page', async ({ page }) => {
     await signIn(page, CUSTOMER);
     await api(page, `**/api/templates/${TEMPLATE.id}`, { success: true, template: TEMPLATE });
