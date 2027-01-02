@@ -58,6 +58,10 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
   const [authOpen, setAuthOpen] = useState(false);
 
   useEffect(() => {
+    // Wake our converter so the first Generate doesn't wait for LibreOffice to start
+    fetch('/api/templates/warm', { method: 'POST', keepalive: true }).catch(() => {});
+  }, []);
+  useEffect(() => {
     // Wait for the session: whether the caller made the template (free for them) depends on it
     if (status === 'loading') return;
     fetch(`/api/templates/${encodeURIComponent(id)}`)

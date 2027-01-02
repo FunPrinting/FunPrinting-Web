@@ -59,7 +59,7 @@ export async function imageToPdf(buffer: Buffer, mime: string, paper: PaperSize 
 }
 
 /** Converters fast enough to run while the customer waits for an upload. */
-const UPLOAD_PROVIDERS = ['cloudmersive', 'convertapi', 'libreoffice'] as const;
+const UPLOAD_PROVIDERS = ['gotenberg', 'libreoffice', 'cloudmersive', 'convertapi'] as const;
 
 export interface PreparedUpload {
   pages: number;

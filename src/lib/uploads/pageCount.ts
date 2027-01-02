@@ -30,7 +30,7 @@ async function docxToPdf(buffer: Buffer): Promise<Buffer | null> {
   try {
     // Fast services only: a page count isn't worth the slow Render fallback
     const { docxToPdf: convert } = await import('@/lib/documents/convert');
-    return (await convert(buffer, { providers: ['cloudmersive', 'libreoffice'] })).pdf;
+    return (await convert(buffer, { providers: ['gotenberg', 'libreoffice', 'cloudmersive'] })).pdf;
   } catch {
     return null; // estimate from the text instead
   }
