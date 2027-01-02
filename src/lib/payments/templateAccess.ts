@@ -11,7 +11,7 @@ export const MAX_GENERATIONS_PER_PURCHASE = 5;
 
 export type TemplateAccess =
   | { paid: false; formData: Record<string, unknown> }
-  | { paid: true; formData: Record<string, unknown>; referenceId: string; versionN?: number };
+  | { paid: true; formData: Record<string, unknown>; referenceId: string };
 
 /**
  * Gate for every route that generates a document from a template.
@@ -69,13 +69,12 @@ export async function checkTemplateAccess(
           },
           { $inc: { 'template.generationCount': 1 } },
           { returnDocument: 'after' }
-        ).lean<{ referenceId: string; template?: { formData?: Record<string, unknown>; versionN?: number } } | null>()
+        ).lean<{ referenceId: string; template?: { formData?: Record<string, unknown> } } | null>()
       : null;
   if (!purchase) {
     return NextResponse.json({ success: false, error: 'Payment is required for this template.', code: 'payment_required' }, { status: 402 });
   }
-  // versionN: the template version bought (missing on purchases from before versions: current)
-  return { paid: true, formData: purchase.template?.formData ?? data, referenceId: purchase.referenceId, versionN: purchase.template?.versionN };
+  return { paid: true, formData: purchase.template?.formData ?? data, referenceId: purchase.referenceId };
 }
 
 /** Gives back the generation counted by checkTemplateAccess when making the document failed. */

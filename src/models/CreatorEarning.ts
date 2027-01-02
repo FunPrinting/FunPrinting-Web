@@ -10,16 +10,7 @@ export interface ICreatorEarning {
   /** Amount before any partial refund (INR); set by the first partial refund, so later ones compute from it. */
   originalAmount?: number;
   platformShareAmount?: number; // Platform earnings for this order (for reporting)
-  /**
-   * pending: owed, paid by hand (admin "Mark as paid"); transferred: sent by Razorpay Route
-   * at the sale (held until the document is generated, then released); paid: paid by hand;
-   * cancelled: refunded in full.
-   */
-  status: 'pending' | 'processing' | 'transferred' | 'paid' | 'failed' | 'cancelled';
-  /** Route transfer of the creator share (trf_...), when the creator has a linked account. */
-  razorpayTransferId?: string;
-  /** When the held transfer was released to the creator. */
-  transferReleasedAt?: Date;
+  status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled';
   payoutMethod?: 'upi' | 'bank';
   payoutDestination?: string; // e.g. UPI ID or masked account details
   notes?: string;
@@ -62,17 +53,9 @@ const creatorEarningSchema = new mongoose.Schema<ICreatorEarning>({
   },
   status: {
     type: String,
-    enum: ['pending', 'processing', 'transferred', 'paid', 'failed', 'cancelled'],
+    enum: ['pending', 'processing', 'paid', 'failed', 'cancelled'],
     default: 'pending',
     required: true,
-  },
-  razorpayTransferId: {
-    type: String,
-    required: false,
-  },
-  transferReleasedAt: {
-    type: Date,
-    required: false,
   },
   payoutMethod: {
     type: String,

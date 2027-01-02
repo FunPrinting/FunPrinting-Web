@@ -5,7 +5,7 @@ import Payment, { type IPayment } from '@/models/Payment';
 import Order from '@/models/Order';
 import { fetchOrderPayments, fetchPaymentLink, fetchRefund } from '@/lib/payments/razorpayApi';
 import { settleLegacyCapture } from '@/lib/payments/legacy';
-import { applyRefundProcessed, releaseCreatorTransfer, releasePartnerTransfer } from '@/lib/payments/refunds';
+import { applyRefundProcessed, releasePartnerTransfer } from '@/lib/payments/refunds';
 import { STATUS_RANK } from '@/lib/partnerOrderTransitions';
 import { runFulfilment, settlePaid, type SettleSource } from '@/lib/payments/fulfil';
 import { MAX_FULFILMENT_ATTEMPTS, UNPAID_ORDER_TTL_HOURS } from '@/lib/payments/config';
@@ -204,25 +204,6 @@ export async function reconcilePayments({ limit = 50 } = {}): Promise<ReconcileR
     }
   }
 
-  // Creator shares still on hold for template purchases whose document was generated
-  const heldCreator = await Payment.find({
-    purpose: 'template',
-    status: { $in: ['paid', 'partially_refunded'] },
-    creatorAccountId: { $exists: true },
-    'razorpay.creatorTransferReleased': { $ne: true },
-    'template.generationCount': { $gt: 0 },
-  })
-    .limit(limit)
-    .select('referenceId')
-    .lean<Array<{ referenceId: string }>>();
-  for (const p of heldCreator) {
-    try {
-      if ((await releaseCreatorTransfer(p.referenceId)) === 'released') report.transfersReleased += 1;
-    } catch (error) {
-      report.errors += 1;
-      logger.error({ err: error, referenceId: p.referenceId }, 'reconcile: creator transfer release failed');
-    }
-  }
   // Print job deadlines (reassign / refund), in case no QStash message arrived
   try {
     const { sweepDeadlines } = await import('@/lib/jobs/deadlines');

@@ -39,10 +39,7 @@ export async function getShopsForPartner(
   await connectDB();
   const filter = includeInactive ? { partnerId } : { partnerId, isActive: true };
   const shops = await Shop.find(filter).sort({ createdAt: 1, _id: 1 }).lean<IShop[]>();
-  if (shops.length) return shops;
-  // Another request may have just created shop 1 between the find and this check: read again
-  // rather than return the empty list from before it existed
-  if (!includeInactive && (await Shop.exists({ partnerId }))) return Shop.find(filter).sort({ createdAt: 1, _id: 1 }).lean<IShop[]>();
+  if (shops.length || (!includeInactive && (await Shop.exists({ partnerId })))) return shops;
   const p = partner ?? (await Partner.findById(partnerId).select('businessName location address phoneNumbers').lean<PartnerForFirstShop | null>());
   if (!p) return [];
   await createFirstShop(p);

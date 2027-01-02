@@ -7,12 +7,8 @@ import { getPricing } from '@/lib/pricing';
 import { assertChargeable, percentOf, rupeesToPaise, withProcessingFee } from '@/lib/payments/money';
 import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/lib/payments/links';
 import { CheckoutError } from '@/lib/payments/checkout';
-import { creatorRouteAccount } from '@/lib/payouts/service';
-import type { IPayoutAccount } from '@/models/payoutAccount';
 import { isAdminSession, type SessionUser } from '@/lib/authz';
 import { canUseTemplate, isTemplateCreator, type TemplateOwnerFields } from '@/lib/templateAuth';
-import { isTrustedFileUrl } from '@/lib/documents/fileUrls';
-import { fieldsOf, validateFieldValues } from '@/lib/templateFields';
 
 const MAX_FORM_BYTES = 50 * 1024;
 
@@ -45,10 +41,6 @@ export async function createTemplateCheckout(
     isPaid?: boolean;
     price?: number;
     createdByType?: string;
-    fields?: unknown;
-    formSchema?: unknown;
-    placeholders?: unknown;
-    currentVersion?: number;
   } & TemplateOwnerFields | null>();
   // A private template is not for sale: anyone but its creator (or an admin) gets "not found"
   if (!template || !canUseTemplate(template, user, isAdminSession(user))) throw new CheckoutError('Template not found', 404);
@@ -56,23 +48,15 @@ export async function createTemplateCheckout(
 
   // Creators use their own templates free (checkTemplateAccess lets them generate without a purchase)
   if (isTemplateCreator(template, user)) throw new CheckoutError('You made this template, so you can use it free.', 409, 'own_template');
-  // The same checks as generation, before the buyer pays for details that would be refused
-  const { errors } = validateFieldValues(fieldsOf(template), input.formData, isTrustedFileUrl);
-  if (errors.length) throw new CheckoutError(`Check these details: ${errors.slice(0, 10).join('; ')}`);
   const totals = withProcessingFee(rupeesToPaise(template.price));
   assertChargeable(totals.total);
 
   const pricing = await getPricing();
   const commissionPercent = pricing.templateCommissionPercent ?? 20;
   let creatorUserId: string | undefined;
-  let creatorAccountId: string | undefined;
   if (template.createdByType === 'user' && template.createdByEmail) {
-    const creator = await User.findOne({ email: template.createdByEmail.toLowerCase() })
-      .select('_id creatorPayout')
-      .lean<{ _id: unknown; creatorPayout?: IPayoutAccount } | null>();
+    const creator = await User.findOne({ email: template.createdByEmail.toLowerCase() }).select('_id').lean<{ _id: unknown } | null>();
     creatorUserId = creator ? String(creator._id) : undefined;
-    // A creator with payout details gets the share by Route at the sale; otherwise it is paid by hand
-    creatorAccountId = creatorRouteAccount(creator);
   }
   const creatorShare = creatorUserId ? percentOf(totals.subtotal, 100 - commissionPercent) : undefined;
 
@@ -82,10 +66,8 @@ export async function createTemplateCheckout(
     idempotencyKey: input.idempotencyKey,
     totals,
     templateId: input.templateId,
-    // Pinned: a later version from the creator doesn't change what was bought
-    template: { name: template.name, formData: input.formData, creatorUserId, commissionPercent, versionN: template.currentVersion ?? 1 },
+    template: { name: template.name, formData: input.formData, creatorUserId, commissionPercent },
     creatorShare,
-    creatorAccountId,
   });
   return createLinkForPayment(payment, {
     description: `FunPrinting template: ${template.name ?? input.templateId}`.slice(0, 200),

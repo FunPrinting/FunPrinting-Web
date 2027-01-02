@@ -17,43 +17,31 @@ Before this, only small hand-written XML files were tested. This run pushes 32 r
 
 "PDF" is the LibreOffice conversion of the filled file. "n/a" means the file is refused before filling, which is the expected result for those cases.
 
-| Case | Producer | Extract | Fill | PDF | Advanced engine | Notes |
-|---|---|---|---|---|---|---|
-| c01 plain paragraphs | docx lib, LibreOffice | ok | ok | ok (1 p) | same as Standard | Matching ignores case (`{{department}}`). |
-| c02 placeholder split across runs: `{{` bold, `Full` italic, ` Name}}`; proofErr, bookmark, w:lang, one character per run, tracked insertion, tab | docx lib, LibreOffice | ok | ok | ok | same as Standard | The value takes the first run's formatting (bold here). |
-| c03 one name 40×, 60 distinct names | docx lib | ok | ok | ok (2 p) | same as Standard | |
-| c04 tables, nested table, column span, vertical merge | docx lib, LibreOffice | ok | ok | ok | same as Standard | The first fixture gave the nested table 100-twip columns (docx-library default), which LibreOffice draws too narrow to show text. Fixed in the fixture; not a product issue. |
-| c05 headers/footers (first, odd, even), PAGE field, footnote, endnote, comment | docx lib, LibreOffice | ok (after fix 1) | ok | ok (3 p) | same as Standard | Placeholders in comments are not fields and are not filled, because comments are not printed. |
-| c06 text box: DrawingML `wps:txbx` + VML fallback in `mc:AlternateContent`; VML-only box | docx lib, LibreOffice | ok | ok | ok | same as Standard | Both copies are filled. mammoth reads only the fallback copy, and LibreOffice draws the DrawingML copy. |
-| c07 numbered and bulleted lists, hyperlink text, PAGE/NUMPAGES, complex DATE field, `w:fldSimple` | docx lib, LibreOffice | ok | ok | ok | same as Standard | mammoth skips `fldSimple` text; the XML and the PDF have it. |
-| c08 image, page break, portrait + landscape sections, double page border | docx lib, LibreOffice | ok | ok | ok (3 p, 1 landscape) | same as Standard | `src/lib/templateBorders.ts` sets the CSS border for the favourites UI. It does not touch .docx files. Page borders inside the .docx are kept as-is. |
-| c09 Hindi name and value, smart quotes, emoji, Arabic, 2,000-character value, multi-line value, `< & > " ' ]]> <w:t>`, value `{{Other}}` | docx lib, LibreOffice | ok (after fix 1) | ok | ok | same as Standard | Rendered PNG checked: Devanagari shaping is correct, Arabic is right-to-left, `\n` becomes a line break, the long value wraps, and `{{Other}}` inside a value is not filled again. pdfjs pulls Devanagari and emoji out of the PDF in a different order than they were written, so the script only notes them and does not fail on them. |
-| c10a no placeholders | docx lib | ok (empty) | ok | ok | same as Standard | The page shows its "No placeholders found" message. |
-| c10b `{{Name` unclosed, `{{ }}`, `{Name}`, `{{{{x}}}}`, C code, JSX `style={{ color: 'red' }}`, `{{a: 1}}` | docx lib, LibreOffice | ok | ok | ok | refused: stray `{{`/`}}` are template errors (400 listing them) | All of these are left unchanged. In `{{{{x}}}}`, the inner `{{x}}` is a field. |
-| c10c .docm renamed .docx | docx lib | ok | ok (after fix 3) | ok | same as Standard | |
-| c10d .dotx renamed .docx | docx lib | ok | ok (after fix 3) | ok | same as Standard | |
-| c10e .doc (Word 97), synthetic and a real file from LibreOffice | | refused | refused | n/a | refused, same message | The user is told it is a Word 97-2003 file and to save it as .docx (fix 3). |
-| c10f password-protected .docx (compound file with an `EncryptedPackage` stream) | synthetic | refused | refused | n/a | refused, same message | The user is told the file is password-protected and how to remove the password (fix 3). See the limitations for why only a synthetic file was tested. |
-| c10g corrupt zip (a docx cut in half) | docx lib | refused | refused | n/a | refused, same message | The user is told the file is damaged and asked to re-save it. |
-| c10h 15.2 MB docx, three incompressible images | docx lib | ok | ok (75 ms on disk, about 1.6 s in vitest) | ok (2 p, 6.5 s) | same as Standard | |
-| c10i content controls (block, inline, one bound to customXml) | docx lib, LibreOffice | ok | ok (after fix 4) | ok (after fix 4) | same as Standard | |
-| c10j self-closing `<w:t xml:space="preserve"/>` before a split placeholder; `{{ Spaced Name }}` | docx lib | ok (after fix 1) | ok (after fix 2) | ok | same as Standard | |
-| lo-html: HTML with split bold/italic/colour, table, list, Hindi name, `<pre>` code | LibreOffice HTML import | ok | ok | ok | same as Standard | |
-| textutil-html: the same HTML | macOS textutil | ok | ok | ok | same as Standard | |
+| Case | Producer | Extract | Fill | PDF | Notes |
+|---|---|---|---|---|---|
+| c01 plain paragraphs | docx lib, LibreOffice | ok | ok | ok (1 p) | Matching ignores case (`{{department}}`). |
+| c02 placeholder split across runs: `{{` bold, `Full` italic, ` Name}}`; proofErr, bookmark, w:lang, one character per run, tracked insertion, tab | docx lib, LibreOffice | ok | ok | ok | The value takes the first run's formatting (bold here). |
+| c03 one name 40×, 60 distinct names | docx lib | ok | ok | ok (2 p) | |
+| c04 tables, nested table, column span, vertical merge | docx lib, LibreOffice | ok | ok | ok | The first fixture gave the nested table 100-twip columns (docx-library default), which LibreOffice draws too narrow to show text. Fixed in the fixture; not a product issue. |
+| c05 headers/footers (first, odd, even), PAGE field, footnote, endnote, comment | docx lib, LibreOffice | ok (after fix 1) | ok | ok (3 p) | Placeholders in comments are not fields and are not filled, because comments are not printed. |
+| c06 text box: DrawingML `wps:txbx` + VML fallback in `mc:AlternateContent`; VML-only box | docx lib, LibreOffice | ok | ok | ok | Both copies are filled. mammoth reads only the fallback copy, and LibreOffice draws the DrawingML copy. |
+| c07 numbered and bulleted lists, hyperlink text, PAGE/NUMPAGES, complex DATE field, `w:fldSimple` | docx lib, LibreOffice | ok | ok | ok | mammoth skips `fldSimple` text; the XML and the PDF have it. |
+| c08 image, page break, portrait + landscape sections, double page border | docx lib, LibreOffice | ok | ok | ok (3 p, 1 landscape) | `src/lib/templateBorders.ts` sets the CSS border for the favourites UI. It does not touch .docx files. Page borders inside the .docx are kept as-is. |
+| c09 Hindi name and value, smart quotes, emoji, Arabic, 2,000-character value, multi-line value, `< & > " ' ]]> <w:t>`, value `{{Other}}` | docx lib, LibreOffice | ok (after fix 1) | ok | ok | Rendered PNG checked: Devanagari shaping is correct, Arabic is right-to-left, `\n` becomes a line break, the long value wraps, and `{{Other}}` inside a value is not filled again. pdfjs pulls Devanagari and emoji out of the PDF in a different order than they were written, so the script only notes them and does not fail on them. |
+| c10a no placeholders | docx lib | ok (empty) | ok | ok | The page shows its "No placeholders found" message. |
+| c10b `{{Name` unclosed, `{{ }}`, `{Name}`, `{{{{x}}}}`, C code, JSX `style={{ color: 'red' }}`, `{{a: 1}}` | docx lib, LibreOffice | ok | ok | ok | All of these are left unchanged. In `{{{{x}}}}`, the inner `{{x}}` is a field. |
+| c10c .docm renamed .docx | docx lib | ok | ok (after fix 3) | ok | |
+| c10d .dotx renamed .docx | docx lib | ok | ok (after fix 3) | ok | |
+| c10e .doc (Word 97), synthetic and a real file from LibreOffice | | refused | refused | n/a | The user is told it is a Word 97-2003 file and to save it as .docx (fix 3). |
+| c10f password-protected .docx (compound file with an `EncryptedPackage` stream) | synthetic | refused | refused | n/a | The user is told the file is password-protected and how to remove the password (fix 3). See the limitations for why only a synthetic file was tested. |
+| c10g corrupt zip (a docx cut in half) | docx lib | refused | refused | n/a | The user is told the file is damaged and asked to re-save it. |
+| c10h 15.2 MB docx, three incompressible images | docx lib | ok | ok (75 ms on disk, about 1.6 s in vitest) | ok (2 p, 6.5 s) | |
+| c10i content controls (block, inline, one bound to customXml) | docx lib, LibreOffice | ok | ok (after fix 4) | ok (after fix 4) | |
+| c10j self-closing `<w:t xml:space="preserve"/>` before a split placeholder; `{{ Spaced Name }}` | docx lib | ok (after fix 1) | ok (after fix 2) | ok | |
+| lo-html: HTML with split bold/italic/colour, table, list, Hindi name, `<pre>` code | LibreOffice HTML import | ok | ok | ok | |
+| textutil-html: the same HTML | macOS textutil | ok | ok | ok | |
 
 Totals: 32/32 pass the extract and fill checks, and 32/32 pass the PDF check. LibreOffice takes about 3.5 s per document, and 6 s with images.
-
-## Advanced engine (docxtemplater)
-The "Advanced engine" column is the same in-memory corpus through `getEngine('docxtemplater')`
-(`src/lib/__tests__/docxCorpus.test.ts`, "docx template corpus, docxtemplater engine"): same field
-names, same fill checks. The only difference is c10b. Standard leaves `{{Name` (unclosed), `{{{{x}}}}` and
-stray `}}` in code as text; docxtemplater's parser treats them as broken tags and refuses the file with the
-list of problems. `detectEngine` suggests Standard for such files (no `{{#`, `{{/`, `{{^`), so a creator only
-meets this by choosing Advanced. JSX such as `style={{ color: 'red' }}` alone is written back unchanged by
-both engines. Endnotes are not templated by the free docxtemplater core; a small module adds
-`word/endnotes.xml` so c05 passes. Advanced-only cases (lists over table rows and paragraphs, nested
-lists, yes/no and `{{^…}}`, loop tags split over runs, a list in the header, Hindi names, unclosed list,
-missing data, photos) are in `src/lib/__tests__/templateEngines.test.ts`.
 
 ## Bugs found and fixed
 

@@ -57,7 +57,6 @@ export interface IPayment {
     creatorUserId?: string;
     commissionPercent?: number;
     generationCount?: number; // documents generated with this purchase
-    versionN?: number; // TemplateVersion bought; generation uses that version's file, engine and fields
   };
 
   amounts: PaymentAmounts;
@@ -70,8 +69,6 @@ export interface IPayment {
   currency: 'INR';
   partnerId?: string;
   partnerAccountId?: string;
-  /** Template sales: the creator's Route linked account that receives amounts.creatorShare. */
-  creatorAccountId?: string;
 
   razorpay: {
     paymentLinkId?: string;
@@ -80,11 +77,6 @@ export interface IPayment {
     method?: string;
     transferId?: string;
     transferReleased?: boolean;
-    /** Creator share transfer (template sales); held until the document is generated. */
-    creatorTransferId?: string;
-    creatorTransferReleased?: boolean;
-    /** Paise of the creator transfer reversed by refunds so far. */
-    creatorTransferReversed?: number;
     refundIds?: string[];
     processedRefundIds?: string[];
   };
@@ -133,7 +125,6 @@ const paymentSchema = new Schema<IPayment>(
       creatorUserId: String,
       commissionPercent: Number,
       generationCount: { type: Number, default: 0 },
-      versionN: Number,
     },
 
     amounts: {
@@ -152,7 +143,6 @@ const paymentSchema = new Schema<IPayment>(
     currency: { type: String, enum: ['INR'], default: 'INR' },
     partnerId: String,
     partnerAccountId: String,
-    creatorAccountId: String,
 
     razorpay: {
       paymentLinkId: String,
@@ -161,9 +151,6 @@ const paymentSchema = new Schema<IPayment>(
       method: String,
       transferId: String,
       transferReleased: Boolean,
-      creatorTransferId: String,
-      creatorTransferReleased: Boolean,
-      creatorTransferReversed: Number,
       refundIds: [String],
       processedRefundIds: [String],
     },
