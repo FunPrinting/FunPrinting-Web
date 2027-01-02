@@ -37,6 +37,10 @@ export interface IDynamicTemplate {
     ifscCode?: string;
     bankName?: string;
   };
+  // Reviews (TemplateReview), kept up to date atomically; hidden reviews don't count
+  ratingSum?: number;
+  ratingCount?: number;
+  ratingAvg?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -165,7 +169,10 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     accountNumber: { type: String, required: false, trim: true },
     ifscCode: { type: String, required: false, trim: true },
     bankName: { type: String, required: false, trim: true }
-  }
+  },
+  ratingSum: { type: Number, default: 0, min: 0 },
+  ratingCount: { type: Number, default: 0, min: 0 },
+  ratingAvg: { type: Number, default: 0, min: 0, max: 5 }
 }, {
   timestamps: true
 });

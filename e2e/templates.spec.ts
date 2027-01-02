@@ -140,4 +140,70 @@ test.describe('templates', () => {
     await expect(dialog.getByText('TPL-1')).toBeVisible();
     await expect(dialog.getByText('₹39.20').first()).toBeVisible();
   });
+  test('reviews: write one after using the template; the creator replies', async ({ page }) => {
+    const summary = (reviews: Array<{ rating: number }>) => ({
+      average: reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : 0,
+      count: reviews.length,
+      distribution: [5, 4, 3, 2, 1].map((stars) => {
+        const count = reviews.filter((r) => r.rating === stars).length;
+        return { stars, count, share: reviews.length ? count / reviews.length : 0 };
+      }),
+    });
+    const other = { id: 'r1', userName: 'Aman V.', rating: 5, text: 'Saved me an hour before the lab submission.', createdAt: '2026-11-10T10:00:00.000Z', edited: false, reply: null as null | { text: string; at: string; edited: boolean }, isMine: false, hidden: false, reportedByMe: false };
+    let mine: null | typeof other = null;
+    await signIn(page, CUSTOMER);
+    await api(page, `**/api/templates/${TEMPLATE.id}`, { success: true, template: TEMPLATE });
+    const posted = await api(page, new RegExp(`/api/templates/${TEMPLATE.id}/reviews(\\?.*)?$`), (req) => {
+      if (req.method() === 'POST') {
+        const b = req.postDataJSON();
+        mine = { ...other, id: 'r2', userName: 'Riya S.', rating: b.rating, text: b.text, isMine: true, createdAt: '2026-11-20T10:00:00.000Z' };
+        return [201, { success: true, review: mine }];
+      }
+      const all = mine ? [mine, other] : [other];
+      return { success: true, summary: summary(all), reviews: all, nextCursor: null, me: { signedIn: true, canReview: !mine, reason: null, message: null, isCreator: false, canReply: false, review: mine } };
+    });
+    await page.goto(`/templates/fill/${TEMPLATE.id}`);
+    await expect(page.getByRole('heading', { name: 'Ratings and reviews' })).toBeVisible();
+    await expect(page.getByText('Saved me an hour')).toBeVisible();
+    await page.getByRole('button', { name: 'Write a review' }).click();
+    await page.getByRole('radio', { name: '4 stars' }).click();
+    await page.getByLabel('Your review').fill('Clear fields, printed perfectly.');
+    await page.getByRole('button', { name: 'Post review' }).click();
+    await expect(page.getByText('Your review', { exact: true })).toBeVisible();
+    expect(posted.find((c) => c.method === 'POST')?.body).toEqual({ rating: 4, text: 'Clear fields, printed perfectly.' });
+    await expect(page.getByText('2 ratings')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Write a review' })).toHaveCount(0);
+  });
+  test('reviews: not eligible explains why; the creator can reply', async ({ page }) => {
+    const review = { id: 'r1', userName: 'Aman V.', rating: 4, text: 'Good, but the roll number field is small.', createdAt: '2026-11-10T10:00:00.000Z', edited: false, reply: null as null | { text: string; at: string; edited: boolean }, isMine: false, hidden: false, reportedByMe: false };
+    await signIn(page, CUSTOMER);
+    await api(page, `**/api/templates/${TEMPLATE.id}`, { success: true, template: { ...TEMPLATE, isOwner: true } });
+    await api(page, new RegExp(`/api/templates/${TEMPLATE.id}/reviews(\\?.*)?$`), () => ({
+      success: true,
+      summary: { average: 4.6, count: 23, distribution: [{ stars: 5, count: 16, share: 16 / 23 }, { stars: 4, count: 5, share: 5 / 23 }, { stars: 3, count: 1, share: 1 / 23 }, { stars: 2, count: 0, share: 0 }, { stars: 1, count: 1, share: 1 / 23 }] },
+      reviews: [review],
+      nextCursor: null,
+      me: { signedIn: true, canReview: false, reason: 'creator', message: 'You can’t review your own template.', isCreator: true, canReply: true, review: null },
+    }));
+    const replies = await api(page, `**/api/templates/${TEMPLATE.id}/reviews/r1/reply`, (req) => {
+      review.reply = { text: req.postDataJSON().text, at: '2026-11-21T10:00:00.000Z', edited: false };
+      return [201, { success: true, review }];
+    });
+    await page.goto(`/templates/fill/${TEMPLATE.id}`);
+    await expect(page.getByText('You can’t review your own template.')).toBeVisible();
+    await expect(page.getByText('23 ratings')).toBeVisible();
+    await page.getByRole('button', { name: 'Reply', exact: true }).click();
+    await page.getByLabel('Your reply').fill('Thanks! It grows with the text now.');
+    await page.getByRole('button', { name: 'Post reply' }).click();
+    await expect(page.getByText('Creator reply')).toBeVisible();
+    await expect(page.getByText('Thanks! It grows with the text now.')).toBeVisible();
+    expect(replies[0]).toMatchObject({ method: 'POST', body: { text: 'Thanks! It grows with the text now.' } });
+    const section = page.locator('#reviews');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await section.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/reviews-1280x800.png' });
+    await page.setViewportSize({ width: 412, height: 915 });
+    await section.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/reviews-412x915.png' });
+  });
 });

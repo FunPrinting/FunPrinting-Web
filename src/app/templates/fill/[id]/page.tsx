@@ -10,6 +10,7 @@ import { withProcessingFee } from '@/lib/payments/money';
 import { priceLabel } from '@/lib/templates';
 import { readPending, savePending } from '@/lib/templates/pending';
 import InlineAuthModal from '@/components/InlineAuthModal';
+import { TemplateReviews } from '@/components/templates/TemplateReviews';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -187,6 +188,7 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
         </form>
       )}
 
+      <TemplateReviews templateId={template.id} />
       <InlineAuthModal
         isOpen={authOpen}
         onClose={() => setAuthOpen(false)}

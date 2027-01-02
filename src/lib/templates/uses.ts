@@ -12,13 +12,14 @@ export const PURCHASED: Array<'paid' | 'partially_refunded'> = ['paid', 'partial
  * Never throws: a failure here must not fail the document.
  */
 export async function recordTemplateUse(templateId: unknown, user: { id?: string | null; email?: string | null }): Promise<void> {
-  if (typeof templateId !== 'string' || !templateId || !user.id) return;
+  const email = user.email?.toLowerCase();
+  if (typeof templateId !== 'string' || !templateId || !(user.id || email)) return;
   try {
     await connectDB();
     const now = new Date();
     await TemplateUse.updateOne(
-      { templateId, userId: user.id },
-      { $inc: { count: 1 }, $set: { at: now, ...(user.email ? { userEmail: user.email.toLowerCase() } : {}) }, $setOnInsert: { firstAt: now } },
+      user.id ? { templateId, userId: user.id } : { templateId, userEmail: email },
+      { $inc: { count: 1 }, $set: { at: now, ...(email ? { userEmail: email } : {}) }, $setOnInsert: { firstAt: now } },
       { upsert: true }
     );
   } catch (err) {
