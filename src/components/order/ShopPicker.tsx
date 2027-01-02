@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import FpMap from '@/components/maps/FpMap';
-import { deliveryPointMarkerId, partnersToMarkers, shopMarkerId } from '@/lib/maps/helpers';
+import { deliveryPointMarkerId, fromGeoJson, partnersToMarkers, shopMarkerId, type LatLng } from '@/lib/maps/helpers';
 
 /** What a shop offers for home delivery (from /api/partners/nearby). */
 export interface ShopDeliverySummary {
@@ -29,6 +29,8 @@ export interface ShopChoice {
   delivery?: ShopDeliverySummary;
   distance?: number;
   address?: string;
+  /** Where to collect the order (the shop, or the delivery point), when known. */
+  point?: LatLng;
   /** Rupees per colour A4 page, from the shop list (when known). */
   colorRate?: number;
   /** The partner's prices from the shop list (when known), for the file suggestions' prices. */
@@ -84,6 +86,8 @@ export interface PickupLocationItem {
   partnerName: string;
   name: string;
   address: string;
+  /** The location's coordinates, when known. */
+  point?: LatLng;
   contactNumber?: string;
   deliveryPoint?: string;
   distance?: number;
@@ -116,6 +120,7 @@ const toChoice = (loc: PickupLocationItem): ShopChoice => ({
   delivery: loc.delivery,
   distance: loc.distance,
   address: loc.address,
+  point: loc.point,
   colorRate: colorRateOf(loc.pricing),
   pricing: loc.pricing ?? undefined,
 });
@@ -220,6 +225,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
             partnerName: s.businessName,
             name: shop.name,
             address: [shop.address?.street, shop.address?.city].filter(Boolean).join(', ') || shopAddr || 'Shop address',
+            point: fromGeoJson(shop.location?.coordinates) ?? fromGeoJson(s.location?.coordinates) ?? undefined,
             contactNumber: shop.phone || s.phoneNumbers?.[0],
             deliveryPoint: undefined,
             distance: shop.distance,
@@ -238,6 +244,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           partnerName: s.businessName,
           name: s.businessName,
           address: shopAddr || 'Shop address',
+          point: fromGeoJson(s.location?.coordinates) ?? undefined,
           contactNumber: s.phoneNumbers?.[0],
           deliveryPoint: undefined,
           distance: s.distance,
@@ -259,6 +266,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           partnerName: s.businessName,
           name: dp.name,
           address: `Pickup Point · Delivered by ${s.businessName}`,
+          point: fromGeoJson(dp.location?.coordinates) ?? undefined,
           contactNumber: dp.contactNumber,
           deliveryPoint: dp.name,
           distance: dp.distance,
@@ -299,6 +307,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           delivery: value.delivery ?? selectedLoc.delivery,
           distance: selectedLoc.distance,
           address: selectedLoc.address,
+          point: selectedLoc.point,
           colorRate: colorRateOf(selectedLoc.pricing),
           pricing: selectedLoc.pricing ?? undefined,
         },

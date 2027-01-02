@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { resolvePartnerRequest } from '@/lib/authz';
 import { appendChatMessage, ensureOrderConversation } from '@/lib/chat/service';
 import { sendPickupBroadcastEmail } from '@/lib/jobs/emails';
+import { directionsUrl } from '@/lib/maps/directions';
+import { fromGeoJson } from '@/lib/maps/helpers';
 import Order from '@/models/Order';
 import PickupBroadcast from '@/models/PickupBroadcast';
 
@@ -109,6 +111,10 @@ export async function POST(req: NextRequest) {
       .limit(200)
       .lean<Array<{ orderId: string; customerInfo?: { name?: string; email?: string }; deliveryNumber?: string }>>();
 
+    const point = ((partner.deliveryPoints || []) as Array<{ name: string; location?: { coordinates?: unknown } }>).find(
+      (dp) => dp.name === pickupPointName
+    );
+    const directions = directionsUrl({ name: pickupPointName, point: fromGeoJson(point?.location?.coordinates) });
     const site = (process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || 'https://www.funprinting.store').replace(/\/+$/, '');
     let chatMessagesCreated = 0;
     let emailsSent = 0;
@@ -141,6 +147,7 @@ export async function POST(req: NextRequest) {
             deliveryNumber: ord.deliveryNumber,
             message,
             orderUrl: `${site}/orders/${encodeURIComponent(ord.orderId)}`,
+            directionsUrl: directions,
           });
           if (sent) emailsSent++;
         }
