@@ -1,16 +1,26 @@
 import mongoose from 'mongoose';
+import type { TemplateEngineName, TemplateField } from '@/lib/templateFields';
 
 export interface IDynamicTemplate {
   _id: string;
   id: string;
   name: string;
   description: string;
-  category: string;
+  /** Legacy: no longer shown or asked for. Kept for existing data. */
+  category?: string;
   pdfUrl: string;
   wordUrl?: string; // URL to the Word template file in cloud storage
+  /** Page-1 PNG with the preview watermark (src/lib/previews), made after create / file update. */
+  previewUrl?: string;
   wordContent?: any; // JSON structure for backward compatibility
   placeholders: string[];
   formSchema?: any[]; // Form schema for dynamic form generation
+  /** How the Word file is filled: 'classic' (Standard, fields only) or 'docxtemplater' (Advanced, lists and yes/no parts). */
+  engine?: TemplateEngineName;
+  /** Form fields with their types. Older templates have none: read them with fieldsOf() (src/lib/templateFields.ts). */
+  fields?: TemplateField[];
+  /** Latest TemplateVersion number; templates from before versions are version 1. */
+  currentVersion?: number;
   // Technical details for different template types
   os?: string;
   dbms?: string;
@@ -36,6 +46,10 @@ export interface IDynamicTemplate {
     ifscCode?: string;
     bankName?: string;
   };
+  // Reviews (TemplateReview), kept up to date atomically; hidden reviews don't count
+  ratingSum?: number;
+  ratingCount?: number;
+  ratingAvg?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,17 +70,21 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     required: true,
     trim: true
   },
+  // Legacy, optional: no longer shown or asked for; existing values are kept
   category: {
     type: String,
-    required: true,
-    enum: ['lab-manual', 'assignment', 'report', 'certificate', 'other'],
-    default: 'other'
+    required: false,
+    enum: ['lab-manual', 'assignment', 'report', 'certificate', 'other']
   },
   pdfUrl: {
     type: String,
     required: true
   },
   wordUrl: {
+    type: String,
+    required: false
+  },
+  previewUrl: {
     type: String,
     required: false
   },
@@ -82,6 +100,20 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     type: mongoose.Schema.Types.Mixed,
     required: false
   }],
+  engine: {
+    type: String,
+    enum: ['classic', 'docxtemplater'],
+    default: 'classic'
+  },
+  fields: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: undefined
+  },
+  currentVersion: {
+    type: Number,
+    min: 1,
+    default: 1
+  },
   // Technical details
   os: {
     type: String,
@@ -164,7 +196,10 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     accountNumber: { type: String, required: false, trim: true },
     ifscCode: { type: String, required: false, trim: true },
     bankName: { type: String, required: false, trim: true }
-  }
+  },
+  ratingSum: { type: Number, default: 0, min: 0 },
+  ratingCount: { type: Number, default: 0, min: 0 },
+  ratingAvg: { type: Number, default: 0, min: 0, max: 5 }
 }, {
   timestamps: true
 });

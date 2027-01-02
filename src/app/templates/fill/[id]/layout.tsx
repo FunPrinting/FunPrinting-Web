@@ -12,8 +12,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     if (template && template.name) {
       return generateSEOMetadata({
         title: `${template.name} - Printing Template | Fun Printing`,
-        description: template.description || `Use the ${template.name} template to create professional documents. ${template.category} template available now.`,
-        keywords: `${template.name}, ${template.category} template, printing template, document template, fun printing`,
+        description: template.description || `Use the ${template.name} template to create professional documents. Fill it in online and print it.`,
+        keywords: `${template.name}, printing template, document template, fun printing`,
         url: `/templates/fill/${id}`,
         type: 'product',
       });

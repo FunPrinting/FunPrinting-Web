@@ -244,3 +244,35 @@ export const teamRateLimit = new Ratelimit({
     prefix: 'ratelimit:partner-team',
     analytics: false,
 });
+/** Converter warm-up (POST /api/templates/warm), per IP: 10 per minute. Each call is one GET /health. */
+export const converterWarmRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(10, '60 s'),
+    prefix: 'ratelimit:converter-warm',
+    analytics: false,
+    timeout: 1500,
+});
+/** Live template preview (POST /api/templates/[id]/preview), per signed-in user: 10 per 10 minutes. */
+export const templatePreviewRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(10, '10 m'),
+    prefix: 'ratelimit:template-preview',
+    analytics: false,
+});
+/** Saving creator payout details (POST /api/creator/payout), per user: 5 per hour, like the shop one. */
+export const creatorPayoutRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, '1 h'),
+    prefix: 'ratelimit:creator-payout',
+    analytics: false,
+});
+/**
+ * Rate limiter for template review writes (reviews, replies, reports), keyed per signed-in user
+ * Allows 20 writes per 10 minutes
+ */
+export const reviewWriteRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '10 m'),
+    prefix: 'ratelimit:template-review',
+    analytics: false,
+});

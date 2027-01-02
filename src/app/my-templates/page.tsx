@@ -6,21 +6,20 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import { Loader2, Pencil, Plus, Search, Trash2, Wallet } from 'lucide-react';
-import { TEMPLATE_CATEGORIES, categoryLabel, priceLabel } from '@/lib/templates';
+import { priceLabel } from '@/lib/templates';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PayoutsCard } from '@/components/payouts/PayoutsCard';
 
 interface Template {
   id: string;
   name: string;
   description: string;
-  category: string;
   placeholders: string[];
   isPublic: boolean;
   isPaid: boolean;
@@ -32,13 +31,13 @@ interface Earning {
   orderId: string;
   amount: number;
   platformShareAmount?: number;
-  status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled';
+  status: 'pending' | 'processing' | 'transferred' | 'paid' | 'failed' | 'cancelled';
   createdAt: string;
 }
 interface Summary { totalEarnings: number; pendingEarnings: number; paidEarnings: number; totalCount: number }
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
-const EARNING_LABEL: Record<Earning['status'], string> = { pending: 'Waiting for payout', processing: 'Being paid', paid: 'Paid', failed: 'Failed', cancelled: 'Refunded to the buyer' };
+const EARNING_LABEL: Record<Earning['status'], string> = { pending: 'Waiting for payout', processing: 'Being paid', transferred: 'Sent to your payout account', paid: 'Paid', failed: 'Failed', cancelled: 'Refunded to the buyer' };
 
 export default function MyTemplatesPage() {
   const router = useRouter();
@@ -46,7 +45,6 @@ export default function MyTemplatesPage() {
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('all');
   const [toDelete, setToDelete] = useState<Template | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [earningsFor, setEarningsFor] = useState<Template | null>(null);
@@ -72,8 +70,8 @@ export default function MyTemplatesPage() {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (templates ?? []).filter((t) => (category === 'all' || t.category === category) && (!q || t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q)));
-  }, [templates, query, category]);
+    return (templates ?? []).filter((t) => !q || t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q));
+  }, [templates, query]);
 
   const openEarnings = async (t: Template) => {
     setEarningsFor(t);
@@ -120,7 +118,7 @@ export default function MyTemplatesPage() {
           <p className="mt-2 text-muted-foreground">Templates you made. Paid ones earn you money each time someone buys them.</p>
         </div>
         <div className="flex gap-2">
-          <Button asChild variant="outline"><Link href="/payout-settings"><Wallet />Payout details</Link></Button>
+          <Button asChild variant="outline"><a href="#payouts"><Wallet />Payout details</a></Button>
           <Button asChild><Link href="/templates/create"><Plus />New template</Link></Button>
         </div>
       </div>
@@ -139,13 +137,6 @@ export default function MyTemplatesPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your templates" aria-label="Search your templates" />
             </div>
-            <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="w-full sm:w-48" aria-label="Category"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All categories</SelectItem>
-                {TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
           </div>
 
           {shown.length ? (
@@ -156,7 +147,6 @@ export default function MyTemplatesPage() {
                     <CardHeader className="gap-2">
                       <CardTitle className="line-clamp-2 text-base">{t.name}</CardTitle>
                       <div className="flex flex-wrap gap-1.5">
-                        <Badge variant="secondary">{categoryLabel(t.category)}</Badge>
                         <Badge variant={t.isPublic ? 'default' : 'outline'}>{t.isPublic ? 'Public' : 'Private'}</Badge>
                         <Badge variant="outline">{priceLabel(t)}</Badge>
                       </div>
@@ -189,6 +179,9 @@ export default function MyTemplatesPage() {
         </Card>
       ) : null}
 
+      <section id="payouts" className="mt-10 max-w-3xl scroll-mt-20">
+        <PayoutsCard owner="creator" />
+      </section>
       <Dialog open={Boolean(toDelete)} onOpenChange={(o) => !o && !deleting && setToDelete(null)}>
         <DialogContent>
           <DialogHeader>
@@ -236,7 +229,7 @@ export default function MyTemplatesPage() {
               ) : (
                 <p className="text-center text-sm text-muted-foreground">No one has bought this template yet.</p>
               )}
-              <p className="text-sm text-muted-foreground">Payouts go to the details in <Link href="/payout-settings" className="text-primary hover:underline">Payout details</Link>.</p>
+              <p className="text-sm text-muted-foreground">With a payout account (below the list of templates), your share is sent automatically once the buyer’s document is made. Without one, we pay you by hand.</p>
             </div>
           )}
         </DialogContent>

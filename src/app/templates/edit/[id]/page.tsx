@@ -6,24 +6,28 @@ import { useParams, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Download, Loader2, Upload } from 'lucide-react';
-import { TEMPLATE_CATEGORIES } from '@/lib/templates';
 import { downloadFile, safeFileName } from '@/lib/templates/download';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-
+import { EngineChoice } from '@/components/templates/EngineChoice';
+import { FieldEditor } from '@/components/templates/FieldEditor';
+import { fieldsOf, type TemplateEngineName, type TemplateField } from '@/lib/templateFields';
 interface Template {
   id: string;
   name: string;
   description: string;
-  category: string;
+  category?: string;
   placeholders: string[];
+  formSchema?: unknown[];
+  fields?: TemplateField[];
+  engine?: TemplateEngineName;
+  currentVersion?: number;
+  versions?: Array<{ n: number; engine: TemplateEngineName; createdAt: string | null }>;
   wordUrl?: string;
   isPublic: boolean;
   isPaid: boolean;
@@ -43,7 +47,11 @@ export default function EditTemplatePage() {
   const [replacing, setReplacing] = useState(false);
   const [hasPayout, setHasPayout] = useState<boolean | null>(null);
   const [commission, setCommission] = useState(20);
-  const [form, setForm] = useState({ name: '', description: '', category: 'other', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
+  const [form, setForm] = useState({ name: '', description: '', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
+  const [engine, setEngine] = useState<TemplateEngineName>('classic');
+  const [fields, setFields] = useState<TemplateField[]>([]);
+  const [tagProblems, setTagProblems] = useState<string[]>([]);
+  const [checking, setChecking] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -52,7 +60,10 @@ export default function EditTemplatePage() {
       if (!res.ok || !data.template) throw new Error(data.error || 'We couldn’t load this template.');
       const t: Template = data.template;
       setTemplate(t);
-      setForm({ name: t.name, description: t.description ?? '', category: t.category || 'other', isPublic: t.isPublic, isPaid: t.isPaid, price: t.price ? String(t.price) : '', allowFreeDownload: t.allowFreeDownload !== false });
+      setEngine(t.engine === 'docxtemplater' ? 'docxtemplater' : 'classic');
+      setFields(fieldsOf(t));
+      setTagProblems([]);
+      setForm({ name: t.name, description: t.description ?? '', isPublic: t.isPublic, isPaid: t.isPaid, price: t.price ? String(t.price) : '', allowFreeDownload: t.allowFreeDownload !== false });
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'We couldn’t load this template.');
     }
@@ -83,7 +94,10 @@ export default function EditTemplatePage() {
   const price = Number(form.price) || 0;
   const earns = Math.floor((price * (100 - commission)) / 100 * 100) / 100;
   const becomingPaid = form.isPaid && !template.isPaid;
-  const problem = !form.name.trim() ? 'Give the template a name.' : form.isPaid && (price <= 0 || price > 10000) ? 'Enter a price from ₹1 to ₹10,000, or turn off “Charge for it”.' : becomingPaid && !hasPayout ? 'Add your payout details before charging for a template.' : '';
+  const savedEngine: TemplateEngineName = template.engine === 'docxtemplater' ? 'docxtemplater' : 'classic';
+  const fieldsChanged = JSON.stringify(fields) !== JSON.stringify(fieldsOf(template));
+  const badDropdown = fields.find((f) => f.type === 'dropdown' && !f.options?.length);
+  const problem = tagProblems.length ? 'Your Word file doesn’t work with this option: fix its tags, or choose the other option.' : badDropdown ? `Give “${badDropdown.label}” at least one choice.` : !form.name.trim() ? 'Give the template a name.' : form.isPaid && (price <= 0 || price > 10000) ? 'Enter a price from ₹1 to ₹10,000, or turn off “Charge for it”.' : becomingPaid && !hasPayout ? 'Add your payout details before charging for a template.' : '';
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,10 +107,23 @@ export default function EditTemplatePage() {
       const res = await fetch(`/api/templates/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: form.name, description: form.description, category: form.category, isPublic: form.isPublic, isPaid: form.isPaid, price: form.isPaid ? price : 0, allowFreeDownload: form.allowFreeDownload }),
+        body: JSON.stringify({
+          name: form.name,
+          description: form.description,
+          isPublic: form.isPublic,
+          isPaid: form.isPaid,
+          price: form.isPaid ? price : 0,
+          allowFreeDownload: form.allowFreeDownload,
+          // A new engine or field list publishes a new version
+          ...(engine !== savedEngine ? { engine } : {}),
+          ...(fieldsChanged || engine !== savedEngine ? { fields } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) throw new Error(data.error || 'We couldn’t save your changes.');
+      if (!res.ok || !data.success) {
+        if (data.problems?.length) setTagProblems(data.problems);
+        throw new Error(data.error || 'We couldn’t save your changes.');
+      }
       toast.success('Changes saved');
       router.push('/my-templates');
     } catch (err) {
@@ -106,6 +133,30 @@ export default function EditTemplatePage() {
     }
   };
 
+  /** Reads the stored file with the other engine; tags that don't fit are listed and saving is blocked. */
+  const switchEngine = async (next: TemplateEngineName) => {
+    if (next === engine) return;
+    setEngine(next);
+    if (!template.wordUrl) return;
+    setChecking(true);
+    try {
+      const res = await fetch('/api/extract-placeholders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileUrl: template.wordUrl, engine: next }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTagProblems(data.problems?.length ? data.problems : [data.error || 'We couldn’t read the file with this option.']);
+        return;
+      }
+      setTagProblems([]);
+      // Keep the labels and settings of fields that are still there
+      const old = new Map(fields.map((f) => [f.name.toLowerCase(), f]));
+      setFields((data.fields as TemplateField[]).map((f) => {
+        const o = old.get(f.name.toLowerCase());
+        return o && o.type === f.type ? { ...o, fields: f.fields ?? o.fields } : o && !['list', 'yesno', 'photo'].includes(f.type) && !['list', 'yesno', 'photo'].includes(o.type) ? o : f;
+      }));
+    } finally {
+      setChecking(false);
+    }
+  };
   const replaceFile = async (file: File | undefined) => {
     if (!file) return;
     if (!/\.docx$/i.test(file.name)) return toast.error('Choose a Word document (.docx).');
@@ -129,17 +180,30 @@ export default function EditTemplatePage() {
         res = await fetch(`/api/templates/${id}/update-file`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fileUrl: presign.fileUrl }),
+          body: JSON.stringify({ fileUrl: presign.fileUrl, engine }),
         });
       } else {
         const body = new FormData();
         body.append('file', file);
+        body.append('engine', engine);
         res = await fetch(`/api/templates/${id}/update-file`, { method: 'POST', body });
       }
       const data = await res.json().catch(() => ({}));
+      // A tag problem's message lists the problems
       if (!res.ok || !data.success) throw new Error(data.error || 'We couldn’t replace the file.');
-      toast.success(`File replaced. ${data.placeholders?.length ?? 0} fields found.`);
-      setTemplate((t) => (t ? { ...t, wordUrl: data.wordUrl ?? t.wordUrl, placeholders: data.placeholders ?? t.placeholders } : t));
+      toast.success(`File replaced. ${data.placeholders?.length ?? 0} fields found. This is version ${data.currentVersion}.`);
+      const nextFields: TemplateField[] = data.fields ?? [];
+      setFields(nextFields);
+      setTagProblems([]);
+      setTemplate((t) => (t ? {
+        ...t,
+        wordUrl: data.wordUrl ?? t.wordUrl,
+        placeholders: data.placeholders ?? t.placeholders,
+        fields: nextFields,
+        engine: data.engine ?? t.engine,
+        currentVersion: data.currentVersion ?? t.currentVersion,
+        versions: [{ n: data.currentVersion, engine: data.engine, createdAt: new Date().toISOString() }, ...(t.versions ?? [])],
+      } : t));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'We couldn’t replace the file.');
     } finally {
@@ -159,13 +223,6 @@ export default function EditTemplatePage() {
           <CardContent className="space-y-4">
             <div className="space-y-2"><Label htmlFor="e-name">Name</Label><Input id="e-name" maxLength={100} value={form.name} onChange={(e) => set('name', e.target.value)} required /></div>
             <div className="space-y-2"><Label htmlFor="e-desc">Description</Label><Textarea id="e-desc" rows={3} maxLength={500} value={form.description} onChange={(e) => set('description', e.target.value)} /></div>
-            <div className="space-y-2">
-              <Label htmlFor="e-cat">Category</Label>
-              <Select value={form.category} onValueChange={(v) => set('category', v)}>
-                <SelectTrigger id="e-cat" className="w-full sm:w-64"><SelectValue /></SelectTrigger>
-                <SelectContent>{TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
           </CardContent>
         </Card>
 
@@ -205,14 +262,7 @@ export default function EditTemplatePage() {
             <CardDescription>Replacing the file takes effect straight away and re-reads the fields. The other changes on this page are saved with the button below.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div>
-              <p className="mb-2 text-sm font-medium">Fields ({template.placeholders.length})</p>
-              {template.placeholders.length ? (
-                <ul className="flex flex-wrap gap-2" aria-label="Fields">{template.placeholders.map((p) => <li key={p}><Badge variant="secondary" className="font-normal">{p}</Badge></li>)}</ul>
-              ) : (
-                <p className="text-sm text-muted-foreground">No fields found.</p>
-              )}
-            </div>
+            <p className="text-sm text-muted-foreground">Version {template.currentVersion ?? 1}. {template.placeholders.length} fields.</p>
             <input ref={picker} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => replaceFile(e.target.files?.[0])} />
           </CardContent>
           <CardFooter className="flex-wrap gap-2">
@@ -221,6 +271,47 @@ export default function EditTemplatePage() {
           </CardFooter>
         </Card>
 
+        <Card>
+          <CardHeader>
+            <CardTitle>How is it filled?</CardTitle>
+            <CardDescription>Changing this checks your Word file again. People who already bought the template keep the version they paid for.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <EngineChoice value={engine} onChange={switchEngine} disabled={checking || saving} />
+            {checking ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden />Checking your file…</p> : null}
+            {tagProblems.length ? (
+              <Alert variant="destructive">
+                <AlertTitle>Your Word file’s tags need fixing for this option</AlertTitle>
+                <AlertDescription><ul className="list-disc pl-5">{tagProblems.map((p) => <li key={p}>{p}</li>)}</ul></AlertDescription>
+              </Alert>
+            ) : null}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Fields</CardTitle>
+            <CardDescription>What people fill in. Saved with the button below.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {fields.length ? <FieldEditor fields={fields} onChange={setFields} /> : <p className="text-sm text-muted-foreground">No fields found.</p>}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Version history</CardTitle>
+            <CardDescription>A new version is made when you replace the file or change how it is filled or its fields.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ol className="divide-y rounded-lg border text-sm" aria-label="Versions">
+              {(template.versions ?? [{ n: template.currentVersion ?? 1, engine: savedEngine, createdAt: null }]).map((v) => (
+                <li key={v.n} className="flex flex-wrap justify-between gap-2 px-4 py-2.5">
+                  <span className="font-medium">Version {v.n}{v.n === (template.currentVersion ?? 1) ? ' (current)' : ''}</span>
+                  <span className="text-muted-foreground">{v.engine === 'docxtemplater' ? 'Advanced' : 'Standard'} · {v.createdAt ? new Date(v.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'before version history'}</span>
+                </li>
+              ))}
+            </ol>
+          </CardContent>
+        </Card>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" size="lg" disabled={saving || Boolean(problem)}>{saving ? <Loader2 className="animate-spin" /> : null}Save changes</Button>
           <Button asChild type="button" variant="ghost" size="lg"><Link href="/my-templates">Cancel</Link></Button>

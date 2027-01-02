@@ -3,17 +3,8 @@ import type { ScheduleSlotTemplate } from '@/lib/scheduling';
 import { defaultServicesOffered } from '@/lib/catalog';
 import { DEFAULT_PHOTO_PRICING } from '@/lib/payments/quote';
 
-export interface IPartnerPayout {
-  method: 'upi' | 'bank_account';
-  display: string; // masked: ab••••@okaxis, HDFC0001234 •••• 6789
-  beneficiaryName: string;
-  status: 'pending' | 'active' | 'failed';
-  failureReason?: string;
-  linkedAccountId?: string; // acc_...
-  settlementAccountId?: string;
-  updatedAt: Date;
-  lastCheckedAt?: Date;
-}
+import { payoutAccountSchema, type IPayoutAccount } from './payoutAccount';
+export type IPartnerPayout = IPayoutAccount;
 
 export interface IPartner {
   _id: string;
@@ -303,20 +294,7 @@ const partnerSchema = new mongoose.Schema<IPartner>({
   pendingApproval: { type: Boolean },
   deletedAt: { type: Date },
   payout: {
-    type: new mongoose.Schema(
-      {
-        method: { type: String, enum: ['upi', 'bank_account'], required: true },
-        display: { type: String, required: true, maxlength: 60 },
-        beneficiaryName: { type: String, required: true, maxlength: 120 },
-        status: { type: String, enum: ['pending', 'active', 'failed'], required: true },
-        failureReason: { type: String, maxlength: 300 },
-        linkedAccountId: { type: String },
-        settlementAccountId: { type: String },
-        updatedAt: { type: Date, required: true },
-        lastCheckedAt: { type: Date },
-      },
-      { _id: false }
-    ),
+    type: payoutAccountSchema,
     required: false,
   },
   team: {
