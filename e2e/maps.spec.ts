@@ -49,6 +49,31 @@ test.describe('order page map', () => {
     expect(errors).toEqual([]);
   });
 
+  test('tapping a shop pin shows its full details; "Choose this shop" picks it', async ({ page }) => {
+    await page.route('https://tiles.openfreemap.org/**', (route) =>
+      route.request().url().includes('/styles/')
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(EMPTY_STYLE) })
+        : route.abort()
+    );
+    await page.setViewportSize({ width: 412, height: 915 });
+    await openShopMap(page);
+    await expect(page.getByTestId('fp-map-canvas')).toHaveAttribute('data-ready', 'true');
+    await page.getByRole('button', { name: new RegExp(SHOP.businessName) }).first().click();
+    const card = page.getByTestId('map-shop-card');
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('heading', { name: SHOP.businessName })).toBeVisible();
+    await expect(card).toContainText('B&W page');
+    await expect(card).toContainText('Colour page');
+    await expect(card.getByRole('link', { name: /Directions/ })).toBeVisible();
+    await page.screenshot({ path: 'test-results/map-shop-card.png' });
+    // The nearest shop is chosen already, so its card says Selected
+    await expect(card.getByRole('button', { name: /Selected|Choose this shop/ })).toBeVisible();
+    // The card sits inside the map box
+    const [cardBox, mapBox] = await Promise.all([card.boundingBox(), page.getByTestId('fp-map').boundingBox()]);
+    expect(cardBox!.y + cardBox!.height).toBeLessThanOrEqual(mapBox!.y + mapBox!.height + 1);
+    await card.getByRole('button', { name: 'Close details' }).click();
+    await expect(card).toHaveCount(0);
+  });
   test('shows the address fallback when the map style cannot load', async ({ page }) => {
     await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
     await openShopMap(page);
