@@ -270,11 +270,11 @@ describe('Advanced templates through the API', () => {
 
     const photo = makePng(300, 300);
     const form = new FormData();
-    form.append('file', new Blob([photo], { type: 'image/png' }), 'me.png');
+    form.append('file', new Blob([new Uint8Array(photo)], { type: 'image/png' }), 'me.png');
     const up = await (await uploadPhoto(new NextRequest('http://localhost/api/templates/upload-photo', { method: 'POST', body: form }))).json();
     expect(up.success).toBe(true);
     const bad = new FormData();
-    bad.append('file', new Blob([Buffer.from('<svg></svg>')], { type: 'image/png' }), 'x.png');
+    bad.append('file', new Blob([new TextEncoder().encode('<svg></svg>')], { type: 'image/png' }), 'x.png');
     expect((await uploadPhoto(new NextRequest('http://localhost/api/templates/upload-photo', { method: 'POST', body: bad }))).status).toBe(400);
 
     // Not our storage: refused
