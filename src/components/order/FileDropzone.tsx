@@ -51,15 +51,16 @@ export function FileDropzone({ onFiles, busy, compact, inputRef }: { onFiles: (f
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files); }}
-      className={cn('flex flex-col items-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors', over ? 'border-primary bg-accent/40' : 'border-border')}
+      data-testid="file-dropzone"
+      className={cn('flex min-h-[200px] flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors', over ? 'border-primary bg-accent/40' : 'border-border')}
     >
       {hidden}
       <span className="grid size-12 place-items-center rounded-full bg-accent text-accent-foreground">
         {busy ? <Loader2 className="size-6 animate-spin" aria-hidden /> : <Upload className="size-6" aria-hidden />}
       </span>
       <div>
-        <p className="font-medium">{busy ? 'Counting pages…' : 'Drop your documents here'}</p>
-        <p className="text-sm text-muted-foreground">PDF, Word or images, up to 50 MB each</p>
+        <p className="font-medium">{busy ? 'Counting pages…' : 'Upload files'}</p>
+        <p className="text-sm text-muted-foreground">PDF, Word or photos · up to 50 MB each</p>
       </div>
       <Button onClick={pick} disabled={busy}>Choose files</Button>
     </div>

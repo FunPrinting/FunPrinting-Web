@@ -73,6 +73,7 @@ export function StepSection({
   children,
   persistent,
   footer,
+  footerDesktopOnly,
 }: {
   step: StepInfo;
   status: StepStatus;
@@ -82,6 +83,8 @@ export function StepSection({
   children?: ReactNode;
   persistent?: ReactNode;
   footer?: ReactNode;
+  /** The footer only has desktop buttons (phones use the bottom bar): no empty strip on phones. */
+  footerDesktopOnly?: boolean;
 }) {
   const active = status === 'active';
   const headingId = stepHeadingId(step.id);
@@ -126,7 +129,7 @@ export function StepSection({
       </div>
       {active ? <div className="space-y-5 px-4 pb-5 pt-4 sm:px-6 sm:pb-6">{children}</div> : null}
       {persistent ? <div className={cn(active ? 'px-4 pb-5 sm:px-6 sm:pb-6' : 'hidden')}>{persistent}</div> : null}
-      {active && footer ? <div className="rounded-b-2xl border-t bg-muted/30 px-4 py-4 sm:px-6">{footer}</div> : null}
+      {active && footer ? <div className={cn('rounded-b-2xl border-t bg-muted/30 px-4 py-4 sm:px-6', footerDesktopOnly && 'max-lg:hidden')}>{footer}</div> : null}
     </section>
   );
 }

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ArrowRight, Banknote, CalendarClock, FileText, ImageUp, LayoutTemplate, Loader2, Lock, MapPin, MessageSquare, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
+import { ArrowRight, Banknote, CalendarClock, FileText, Loader2, Lock, MapPin, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
@@ -14,12 +14,15 @@ import { SchedulePicker } from '@/components/order/SchedulePicker';
 import type { ScheduledSlotSelection } from '@/lib/scheduling';
 import { FileCard } from '@/components/order/FileCard';
 import { FileDropzone } from '@/components/order/FileDropzone';
+import { SmartFileRow } from '@/components/order/SmartFileRow';
+import { classifyImages, defaultChips, documentSuggestions, imageChoices, shopCapabilities, type ImageChoice, type Suggestion, type SuggestionId } from '@/lib/order/smartDefaults';
+import { detectColorPages } from '@/lib/order/colorPages';
 import { PhotoSheetBuilder, type PhotoSheetReady } from '@/components/photo/PhotoSheetBuilder';
 import { ScanShopDialog } from '@/components/order/ScanShopDialog';
 import { StepProgress, StepSection, stepHeadingId, type StepStatus } from '@/components/order/OrderSteps';
 import { isPhotoProductId, type PhotoProductId } from '@/lib/photo/layout';
-import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
-import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
+import { countPages, PageCountError, readImageSize, uploadFile } from '@/lib/order/client';
+import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileKind, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
 import { EMPTY_SELECTION, finishingOptions, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
 import { useShopProducts, type ShopProductsSeed } from '@/lib/order/useShopProducts';
@@ -40,6 +43,16 @@ interface Customer {
   email: string;
   phone: string;
 }
+/** What step 2 found out about a file (kept beside the files, not in their options). */
+interface FileSmart {
+  /** Colour pages found in a PDF: undefined while checking, null if not checked. */
+  colorPages?: number[] | null;
+  dismissed: SuggestionId[];
+  /** Photos: what to print it as, and the batch it was added with (ID card front and back go together). */
+  image?: { choice: ImageChoice; batch: string };
+}
+const ALL_PHOTOS: PhotoProductId[] = ['id_card_copy', 'passport_photo', 'mini_prints'];
+
 interface PriceChange {
   orderId: string;
   total: number;
@@ -139,6 +152,11 @@ function OrderPageContent() {
   const productPreset = useMemo(() => presetForNewFiles(service), [service]);
   const paperSizes = useMemo(() => paperSizesFor(shopProducts), [shopProducts]);
   const offeredPhotos = useMemo(() => offeredPhotoProducts(shopProducts), [shopProducts]);
+  const offeredPhotosRef = useRef(offeredPhotos);
+  offeredPhotosRef.current = offeredPhotos;
+  // Step 2's smart defaults: colour pages found, dismissed suggestions, what each photo is
+  const [smart, setSmart] = useState<Record<string, FileSmart>>({});
+  const patchSmart = useCallback((id: string, patch: Partial<FileSmart>) => setSmart((m) => (m[id] ? { ...m, [id]: { ...m[id], ...patch } } : m)), []);
   const fileInput = useRef<HTMLInputElement>(null);
   const [scanOpen, setScanOpen] = useState(false);
 
@@ -325,10 +343,29 @@ function OrderPageContent() {
         toast.error(e instanceof PageCountError ? e.message : `We couldn’t add “${file.name}”.`);
       }
     }
+    // Photos: what they probably are, from their shape (the batch decides ID card front/back, mini prints)
+    const images = added.filter((d) => fileKind(d.file) === 'image' && !d.product);
+    const sizes = await Promise.all(images.map((d) => readImageSize(d.file)));
+    const choices = classifyImages(sizes, offeredPhotosRef.current ?? ALL_PHOTOS);
+    const batch = newId();
+    setSmart((m) => {
+      const next = { ...m };
+      added.forEach((d) => (next[d.id] = { dismissed: [], colorPages: fileKind(d.file) === 'pdf' ? undefined : null }));
+      images.forEach((d, i) => (next[d.id].image = { choice: choices[i], batch }));
+      return next;
+    });
     setFiles((prev) => [...prev, ...added]);
     setCounting(false);
-    // Adding a document on "What to print" moves on to "How to print"
-    if (added.length && activeRef.current === 'files') goTo('options');
+    // Stay on "What to print": the defaults and suggestions show here; Continue moves on
+
+    // Colour pages of PDFs, one file at a time in the background
+    void (async () => {
+      for (const d of added) {
+        if (fileKind(d.file) !== 'pdf') continue;
+        const colorPages = await detectColorPages(d.file);
+        patchSmart(d.id, { colorPages });
+      }
+    })();
 
     // Immediately preprocess & upload documents in the background
     if (isAuthenticated) {
@@ -336,7 +373,7 @@ function OrderPageContent() {
         uploadSingleFile(doc.id, doc.file).catch(() => {});
       }
     }
-  }, [isAuthenticated, uploadSingleFile, productPreset, goTo]);
+  }, [isAuthenticated, uploadSingleFile, productPreset, patchSmart]);
 
   // Photo sheets are a finished PDF: only the number of sheets (copies) can change
   const updateFile = (id: string, patch: Partial<PrintOptions>) =>
@@ -344,19 +381,21 @@ function OrderPageContent() {
 
   // ── Photo sheets (passport photos, ID card copies, mini prints) ─────
   const [photoOpen, setPhotoOpen] = useState(false);
-  const [photoChoice, setPhotoChoice] = useState<{ product?: PhotoProductId; products?: PhotoProductId[] }>({});
+  const [photoChoice, setPhotoChoice] = useState<{ product?: PhotoProductId; products?: PhotoProductId[]; files?: File[]; sourceIds?: string[] }>({});
   const addPhotoSheet = (sheet: PhotoSheetReady) => {
     if (filesRef.current.length >= MAX_FILES) return toast.error(`You can add up to ${MAX_FILES} documents per order.`);
     // The card shows the server's preview; checkout uses the receipt of the generated PDF
     const preview = dataUrlToFile(sheet.preview, sheet.fileName.replace(/\.pdf$/i, '.jpg'), 'image/jpeg');
     const doc: OrderFile = { ...makeFile(preview, sheet.pages, sheet.options), uploadStatus: 'uploaded', uploadProgress: 100, receipt: sheet.receipt };
     receipts.current.set(doc.id, sheet.receipt);
+    // Photos from step 2 are replaced by the sheet made from them
+    photoChoice.sourceIds?.forEach((id) => removeFile(id));
     setFiles((prev) => [...prev, doc]);
     setPhotoOpen(false);
     goTo('options');
   };
-  const openPhotoSheet = (product?: PhotoProductId, products?: PhotoProductId[]) => {
-    setPhotoChoice({ product, products });
+  const openPhotoSheet = (product?: PhotoProductId, products?: PhotoProductId[], from?: OrderFile[]) => {
+    setPhotoChoice({ product, products, files: from?.map((f) => f.file), sourceIds: from?.map((f) => f.id) });
     if (!isAuthenticated) {
       setAuthMode('signin');
       setAuthOpen(true);
@@ -377,6 +416,11 @@ function OrderPageContent() {
       return prev.filter((f) => f.id !== id);
     });
     receipts.current.delete(id);
+    setSmart((m) => {
+      const rest = { ...m };
+      delete rest[id];
+      return rest;
+    });
   };
 
   /** A scanned or typed shop code: open that shop, then move on from "Where to print". */
@@ -751,7 +795,6 @@ function OrderPageContent() {
   const shopName = shop ? (shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name) : null;
   const priceLine = shopPriceLine(shopProducts, shop?.colorRate);
   const chatHref = shop?.code ? `/chat?shop=${encodeURIComponent(shop.code)}` : '/chat';
-  const showPhotoCard = offeredPhotos === undefined || offeredPhotos.length > 0;
   const totalText = shownTotal !== null ? rupees(shownTotal) : null;
 
   const continueFromShop = () => {
@@ -781,6 +824,62 @@ function OrderPageContent() {
       }}
     />
   ));
+
+  // ── Step 2: defaults as chips, suggestions, what each photo is ─────
+  const suggestionsFor = (f: OrderFile): Suggestion[] => {
+    const sm = smart[f.id];
+    return documentSuggestions({ pages: f.pages, options: f, colorPages: sm?.colorPages ?? undefined }, shopCapabilities(shopProducts, f.pageSize), shop?.pricing).filter(
+      (x) => !sm?.dismissed.includes(x.id)
+    );
+  };
+  const photoChoiceOf = (f: OrderFile): PhotoProductId | null => {
+    const c = smart[f.id]?.image?.choice;
+    return c && c !== 'document' ? c : null;
+  };
+  /** The photos to make one sheet from: this one and the others added with it that have the same choice. */
+  const makeSheetFrom = (f: OrderFile) => {
+    const product = photoChoiceOf(f);
+    if (!product) return;
+    const batch = smart[f.id]?.image?.batch;
+    const group = files.filter((x) => smart[x.id]?.image?.batch === batch && photoChoiceOf(x) === product);
+    openPhotoSheet(product, offeredPhotos?.length ? offeredPhotos : undefined, group);
+  };
+  const pendingPhoto = files.find((f) => photoChoiceOf(f));
+  const filesReady = files.length > 0 && !counting && stepState.filesOk;
+  const continueFromFiles = () => {
+    if (!filesReady) return;
+    // Photos chosen as ID card / passport / mini prints are made into a sheet first
+    if (pendingPhoto) return makeSheetFrom(pendingPhoto);
+    goTo('options');
+  };
+  const smartRows = files.length ? (
+    <ul className="space-y-2" aria-label="Your files">
+      {files.map((f) => {
+        const im = smart[f.id]?.image;
+        return (
+          <SmartFileRow
+            key={f.id}
+            file={f}
+            chips={defaultChips(f)}
+            suggestions={suggestionsFor(f)}
+            image={
+              im
+                ? {
+                    choice: im.choice,
+                    choices: imageChoices(offeredPhotos ?? ALL_PHOTOS),
+                    onChoose: (choice) => patchSmart(f.id, { image: { ...im, choice } }),
+                    onMakeSheet: () => makeSheetFrom(f),
+                  }
+                : undefined
+            }
+            onApply={(x) => updateFile(f.id, x.patch)}
+            onDismiss={(x) => patchSmart(f.id, { dismissed: [...(smart[f.id]?.dismissed ?? []), x.id] })}
+            onRemove={() => removeFile(f.id)}
+          />
+        );
+      })}
+    </ul>
+  ) : null;
 
   const breakdown = (
     <dl className="space-y-1.5 text-sm">
@@ -873,7 +972,7 @@ function OrderPageContent() {
     active === 'shop' ? (
       <Button onClick={continueFromShop} disabled={!shop}>Continue<ArrowRight aria-hidden /></Button>
     ) : active === 'files' ? (
-      files.length ? <Button onClick={() => goTo('options')}>Continue<ArrowRight aria-hidden /></Button> : null
+      files.length ? <Button onClick={continueFromFiles} disabled={!filesReady}>Continue<ArrowRight aria-hidden /></Button> : null
     ) : active === 'options' ? (
       <Button onClick={continueFromOptions} disabled={!stepState.filesOk || !files.length}>Continue<ArrowRight aria-hidden /></Button>
     ) : (
@@ -1080,49 +1179,34 @@ function OrderPageContent() {
                 status={statusOf('files')}
                 summary={filesLine(files)}
                 onEdit={canOpen('files') ? () => goTo('files') : undefined}
-                description="PDF, Word or photos. Each document gets its own print options in the next step."
-                footer={files.length ? <div className="flex justify-end max-lg:hidden">{continueButton(() => goTo('options'), false, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
+                description={files.length ? 'We picked the cheapest options. Tap a suggestion to change them, or change anything in the next step.' : 'PDF, Word or photos. We pick the print options for you.'}
+                footerDesktopOnly
+                footer={files.length ? <div className="flex justify-end">{continueButton(continueFromFiles, !filesReady, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
               >
-                <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
-                <div className="space-y-3">
-                  <p className="text-center text-xs font-semibold uppercase tracking-wider text-muted-foreground" aria-hidden>Or</p>
-                  <div className={cn('grid gap-3', showPhotoCard ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-                    <Link href={chatHref} className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <MessageSquare className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block font-medium">Order in chat</span>
-                        <span className="block text-xs text-muted-foreground">Send files and instructions to the shop</span>
-                      </span>
-                    </Link>
-                    {showPhotoCard ? (
-                      <button
-                        type="button"
-                        onClick={() => openPhotoSheet(offeredPhotos?.[0], offeredPhotos?.length ? offeredPhotos : undefined)}
-                        className="group flex items-start gap-3 rounded-xl border bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <ImageUp className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                        <span className="min-w-0">
-                          <span className="block font-medium">Photos & ID cards</span>
-                          <span className="block text-xs text-muted-foreground">Passport photos and ID copies, sized for you</span>
-                        </span>
-                      </button>
-                    ) : null}
-                    <Link href="/templates" className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <LayoutTemplate className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block font-medium">Make from a template</span>
-                        <span className="block text-xs text-muted-foreground">Resumes, cover pages, forms</span>
-                      </span>
-                    </Link>
-                  </div>
-                </div>
+                {files.length ? (
+                  <>
+                    {/* Files first once something is uploaded; adding more is a small button */}
+                    {smartRows}
+                    <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} compact />
+                  </>
+                ) : (
+                  <>
+                    <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
+                    <p className="text-center text-[13px] text-muted-foreground" data-testid="no-file-links">
+                      No file?{' '}
+                      <Link href={chatHref} className="font-medium text-primary underline-offset-4 hover:underline">Order in chat</Link>
+                      {' · '}
+                      <Link href="/templates" className="font-medium text-primary underline-offset-4 hover:underline">Fill a template</Link>
+                    </p>
+                  </>
+                )}
               </StepSection>
 
               {/* 3. How to print */}
               <StepSection
                 step={STEPS[2]}
                 status={statusOf('options')}
-                summary={optionsLine(files)}
+                summary={pendingPhoto ? 'Set when you make the photo sheet' : optionsLine(files)}
                 onEdit={canOpen('options') ? () => goTo('options') : undefined}
                 description="A4, black & white, single-sided, 1 copy unless you change it."
                 footer={
@@ -1220,8 +1304,8 @@ function OrderPageContent() {
         <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 p-3 backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }} data-testid="mobile-step-bar">
           <div className="mx-auto flex max-w-6xl items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs text-muted-foreground">{mobileHint}</p>
-              <p className="text-lg font-semibold tabular-nums">{totalText ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
+              <p className="truncate text-xs text-muted-foreground">{pendingPhoto ? 'Price shows once the sheet is made' : mobileHint}</p>
+              <p className="text-lg font-semibold tabular-nums">{(pendingPhoto ? null : totalText) ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
             </div>
             {files.length && active === 'pickup' ? (
               <Button variant="outline" size="icon" onClick={addAllToCart} disabled={addingToCart || paying} aria-label="Save to cart for later"><ShoppingCart /></Button>
@@ -1271,7 +1355,7 @@ function OrderPageContent() {
             <DialogTitle>Passport & photo prints</DialogTitle>
             <DialogDescription>Crop your photo and we lay it out on A4 at the exact size, ready to cut.</DialogDescription>
           </DialogHeader>
-          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} initialProduct={photoChoice.product} products={photoChoice.products} />}
+          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} initialProduct={photoChoice.product} products={photoChoice.products} initialFiles={photoChoice.files} />}
         </DialogContent>
       </Dialog>
       <InlinePhoneModal isOpen={phoneOpen} onClose={() => setPhoneOpen(false)} onPhoneSaved={(phone) => setCustomer((c) => ({ ...c, phone }))} />
