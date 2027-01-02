@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
-import { fillDocxTemplate } from '@/lib/docxProcessor';
+import { DocxFileError } from '@/lib/docxProcessor';
+import { FieldValidationError, fillTemplateDocx } from '@/lib/templateEngines/fill';
 import { uploadGeneratedFile } from '@/lib/documents/generatedFiles';
 import { jobStore, JobStoreError } from '@/lib/jobStore';
 import { generationRateLimit, getClientIdentifier, checkRateLimit } from '@/lib/ratelimit';
@@ -63,8 +64,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'templateId and formData are required' }, { status: 400 });
     }
 
-    const { template, docx } = await loadTemplateDocx(templateId);
-    const filled = await fillDocxTemplate(docx, formData);
+    // A purchase gets the version it was bought at; everyone else the current one
+    const { template, docx, engine, fields } = await loadTemplateDocx(templateId, access.paid ? access.versionN : null);
+    const filled = await fillTemplateDocx({ docx, engine, fields, formData });
     const jobId = uuidv4();
     // Filled documents hold personal details: deleted automatically (GeneratedFile, cleanup cron)
     const wordUrl = await uploadGeneratedFile(filled, `filled-documents/${jobId}`, DOCX_MIME, { kind: 'filled', userId: user.id });
@@ -86,6 +88,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // A failed attempt must not use up one of the buyer's generations
     if (counted) await releaseTemplateGeneration(counted).catch((err) => log.error({ err }, 'could not release template generation'));
+    if (error instanceof FieldValidationError) {
+      return NextResponse.json({ success: false, error: error.message, problems: error.problems }, { status: 400 });
+    }
+    if (error instanceof DocxFileError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     if (error instanceof TemplateError || error instanceof FileFetchError) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }

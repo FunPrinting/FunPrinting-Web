@@ -6,9 +6,12 @@ import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, Width
 import { v4 as uuidv4 } from 'uuid';
 import { getCurrentUser } from '@/lib/templateAuth';
 import User from '@/models/User';
-import { DocxFileError, extractPlaceholders, generateFormSchema, notDocxReason } from '@/lib/docxProcessor';
+import { DocxFileError, generateFormSchema, notDocxReason } from '@/lib/docxProcessor';
+import { detectEngine, extractFields, TemplateSyntaxError } from '@/lib/templateEngines';
+import { formSchemaOf, textField, type TemplateEngineName, type TemplateField } from '@/lib/templateFields';
+import { recordFirstVersion } from '@/lib/templateVersions';
 import { fetchTrustedFile, FileFetchError, isTrustedFileUrl } from '@/lib/documents/fileUrls';
-import { placeholdersSchema, TEMPLATE_MAX_BYTES, wordContentSchema } from '@/lib/documents/templates';
+import { engineSchema, placeholdersSchema, TEMPLATE_MAX_BYTES, templateFieldsSchema, wordContentSchema } from '@/lib/documents/templates';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
 import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
 
@@ -25,6 +28,8 @@ export async function POST(request: NextRequest) {
       isPaid,
       price,
       allowFreeDownload,
+      engine: rawEngine,
+      fields: rawFields,
     } = await request.json();
 
     if (!templateName || !rawWordContent) {
@@ -102,6 +107,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Field names must be up to 100 characters each, without { or }, and at most 200 fields.' }, { status: 400 });
     }
     const placeholders = parsedPlaceholders?.data;
+    const parsedEngine = rawEngine === undefined || rawEngine === null ? null : engineSchema.safeParse(rawEngine);
+    if (parsedEngine && !parsedEngine.success) {
+      return NextResponse.json({ success: false, error: 'Choose Standard or Advanced.' }, { status: 400 });
+    }
+    const parsedFields = rawFields === undefined || rawFields === null ? null : templateFieldsSchema.safeParse(rawFields);
+    if (parsedFields && !parsedFields.success) {
+      return NextResponse.json({ success: false, error: `The fields are not in the expected format: ${parsedFields.error.issues[0]?.message ?? ''}`.trim() }, { status: 400 });
+    }
+    let engine: TemplateEngineName = parsedEngine?.data ?? 'classic';
+    let fields: TemplateField[] | undefined = parsedFields?.data;
     const parsedContent = wordContentSchema.safeParse(rawWordContent);
     if (!parsedContent.success) {
       return NextResponse.json({ success: false, error: 'The template content is not in the expected format.' }, { status: 400 });
@@ -129,26 +144,22 @@ export async function POST(request: NextRequest) {
         console.log(`✅ DOCX downloaded: ${docxBuffer.length} bytes`);
         const notDocx = notDocxReason(docxBuffer);
         if (notDocx) return NextResponse.json({ success: false, error: notDocx }, { status: 400 });
-        // Also proves the file is a Word document (it throws otherwise)
-        const fromFile = await extractPlaceholders(docxBuffer).catch((e: unknown) => (e instanceof DocxFileError ? e : null));
+        // Also proves the file is a Word document, and that its tags fit the engine (it throws otherwise)
+        const fromFile = await (async () => {
+          if (!parsedEngine) engine = detectEngine(docxBuffer);
+          return extractFields(engine, docxBuffer);
+        })().catch((e: unknown) => (e instanceof DocxFileError ? e : null));
         if (!fromFile || fromFile instanceof DocxFileError) {
-          return NextResponse.json({ success: false, error: fromFile?.message ?? 'That file is not a valid .docx document' }, { status: 400 });
+          return NextResponse.json(
+            { success: false, error: fromFile?.message ?? 'That file is not a valid .docx document', ...(fromFile instanceof TemplateSyntaxError ? { problems: fromFile.problems } : {}) },
+            { status: 400 }
+          );
         }
-
-        // PRIORITIZE placeholders from frontend (more accurate, handles split placeholders)
-        // Only re-extract if placeholders not provided from frontend
-        let extractedPlaceholders: string[] = [];
-        if (placeholders && Array.isArray(placeholders) && placeholders.length > 0) {
-          console.log(`[CREATE] Using placeholders from frontend:`, placeholders);
-          extractedPlaceholders = placeholders;
-        } else {
-          // Fallback: placeholders found in the uploaded DOCX
-          extractedPlaceholders = fromFile;
-          console.log(`[CREATE] Extracted ${extractedPlaceholders.length} placeholders from DOCX:`, extractedPlaceholders);
+        // The creator's edited field list wins; then names chosen on the page; then what the file holds
+        if (!fields) {
+          fields = placeholders && placeholders.length > 0 ? placeholders.map((name) => fromFile.find((f) => f.name === name) ?? textField(name)) : fromFile;
         }
-        console.log(`[CREATE] Final placeholders to use:`, extractedPlaceholders);
-        console.log(`[CREATE] Placeholder keys:`, extractedPlaceholders.map(p => p));
-
+        const extractedPlaceholders = fields.map((f) => f.name);
         // Upload DOCX directly to storage (no generation)
         console.log('☁️ Uploading original DOCX file to storage...');
         wordUrl = await uploadFile(
@@ -158,14 +169,7 @@ export async function POST(request: NextRequest) {
         );
         console.log('✅ Original DOCX file uploaded to cloud storage:', wordUrl);
 
-        // Generate formSchema from placeholders (prioritize frontend placeholders)
-        const schemaObject = generateFormSchema(extractedPlaceholders);
-        console.log(`[CREATE] Generated formSchema object keys:`, Object.keys(schemaObject));
-        formSchema = Object.entries(schemaObject).map(([key, value]) => ({
-          key,
-          ...value,
-          defaultPlaceholder: value.defaultPlaceholder || value.placeholder || `Enter ${key}`
-        }));
+        formSchema = formSchemaOf(fields);
         console.log(`[CREATE] FormSchema array (${formSchema.length} fields):`, formSchema.map(f => ({ key: f.key, label: f.label })));
         console.log(`[CREATE] FormSchema keys array:`, formSchema.map(f => f.key));
 
@@ -272,6 +276,8 @@ export async function POST(request: NextRequest) {
 
       // Use placeholders from request or empty array
       finalPlaceholders = placeholders || [];
+      engine = 'classic';
+      fields = finalPlaceholders.map(textField);
       
       // Generate formSchema from placeholders if provided
       if (finalPlaceholders && finalPlaceholders.length > 0) {
@@ -313,6 +319,9 @@ export async function POST(request: NextRequest) {
       wordContent: wordContent, // Keep JSON structure for backward compatibility
       placeholders: finalPlaceholders || [],
       formSchema: formSchema || [],
+      engine,
+      fields: fields ?? finalPlaceholders.map(textField),
+      currentVersion: 1,
       createdBy: user.email, // Backward compatible
       createdByUserId: user._id,
       createdByEmail: user.email,
@@ -329,6 +338,7 @@ export async function POST(request: NextRequest) {
     });
 
     await template.save();
+    await recordFirstVersion(template);
 
     // Verify what was actually saved
     const savedTemplate = await DynamicTemplate.findOne({ id: templateId });

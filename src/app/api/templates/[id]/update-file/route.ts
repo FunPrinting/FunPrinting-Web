@@ -4,7 +4,10 @@ import DynamicTemplate from '@/models/DynamicTemplate';
 import User from '@/models/User';
 import { getCurrentUser, canEditTemplate, isAdminUser } from '@/lib/templateAuth';
 import { uploadFile } from '@/lib/storage';
-import { DocxFileError, extractPlaceholders, generateFormSchema, notDocxReason } from '@/lib/docxProcessor';
+import { DocxFileError, notDocxReason } from '@/lib/docxProcessor';
+import { extractFields, isEngineName, TemplateSyntaxError } from '@/lib/templateEngines';
+import { formSchemaOf, mergeFields } from '@/lib/templateFields';
+import { currentState, recordNextVersion } from '@/lib/templateVersions';
 import { fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
 import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
 import { checkRateLimit, generationRateLimit } from '@/lib/ratelimit';
@@ -59,6 +62,7 @@ export async function POST(
 
     let docxBuffer: Buffer;
     let wordUrl: string;
+    let requestedEngine: unknown;
 
     const reqContentType = request.headers.get('content-type') || '';
     if (reqContentType.includes('application/json')) {
@@ -70,10 +74,12 @@ export async function POST(
       const notDocx = notDocxReason(docxBuffer);
       if (notDocx) return NextResponse.json({ success: false, error: notDocx }, { status: 400 });
       wordUrl = body.fileUrl;
+      requestedEngine = body.engine;
     } else {
       // Get file from form data
       const formData = await request.formData();
       const file = formData.get('file') as File;
+      requestedEngine = formData.get('engine') ?? undefined;
 
       if (!file) {
         return NextResponse.json({ success: false, error: 'No file provided' }, { status: 400 });
@@ -96,35 +102,35 @@ export async function POST(
       );
     }
 
-    // Extract placeholders from new file (fails when it is not really a Word document)
-    const placeholders = await extractPlaceholders(docxBuffer).catch((e: unknown) => (e instanceof DocxFileError ? e : null));
-    if (!placeholders || placeholders instanceof DocxFileError) {
-      return NextResponse.json({ success: false, error: placeholders?.message ?? 'That file is not a valid .docx document' }, { status: 400 });
+    if (requestedEngine !== undefined && requestedEngine !== null && requestedEngine !== '' && !isEngineName(requestedEngine)) {
+      return NextResponse.json({ success: false, error: 'Choose Standard or Advanced.' }, { status: 400 });
     }
-    const schemaObject = generateFormSchema(placeholders);
-    const formSchema = Object.entries(schemaObject).map(([key, value]) => ({
-      key,
-      ...value,
-      defaultPlaceholder: value.defaultPlaceholder || value.placeholder || `Enter ${key}`
-    }));
-
-    // Log placeholders before update
-    console.log('📋 Current placeholders in template:', template.placeholders);
-    console.log('📋 New placeholders to save:', placeholders);
-    console.log('📋 New formSchema to save:', formSchema.length, 'fields');
-
-    // Update template with new file and placeholders
+    const before = currentState(template);
+    const engine = isEngineName(requestedEngine) ? requestedEngine : before.engine;
+    // Fields of the new file (fails when it is not really a Word document or its tags don't fit the engine)
+    const found = await extractFields(engine, docxBuffer).catch((e: unknown) => (e instanceof DocxFileError ? e : null));
+    if (!found || found instanceof DocxFileError) {
+      return NextResponse.json(
+        { success: false, error: found?.message ?? 'That file is not a valid .docx document', ...(found instanceof TemplateSyntaxError ? { problems: found.problems } : {}) },
+        { status: 400 }
+      );
+    }
+    // The creator's labels, types and help texts are kept for fields still in the file
+    const fields = mergeFields(found, before.fields);
+    const placeholders = fields.map((f) => f.name);
+    const formSchema = formSchemaOf(fields);
     template.wordUrl = wordUrl;
+    template.engine = engine;
+    template.fields = fields;
     template.placeholders = placeholders;
     template.formSchema = formSchema;
     template.updatedAt = new Date();
-
     // Explicitly mark arrays as modified for Mongoose to detect changes
     template.markModified('placeholders');
     template.markModified('formSchema');
-
+    template.markModified('fields');
+    await recordNextVersion(template, before);
     await template.save();
-
     // Verify placeholders were saved correctly
     const savedTemplate = await DynamicTemplate.findOne({ id: templateId });
     console.log('✅ Template saved. Verifying placeholders...');
@@ -144,7 +150,10 @@ export async function POST(
       message: 'Template file updated successfully',
       wordUrl,
       placeholders,
-      formSchema
+      formSchema,
+      engine,
+      fields,
+      currentVersion: template.currentVersion,
     });
 
   } catch (error) {

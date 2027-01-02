@@ -64,9 +64,9 @@ function describe(e: Err): string {
     case 'closing_tag_does_not_match_opening_tag':
       return `"{{#${p.openingtag}}}" is closed by "{{/${p.closingtag}}}"; use "{{/${p.openingtag}}}".`;
     case 'unclosed_tag':
-      return `"{{${tag}" has no closing "}}".`;
+      return `"{{${tag.replace(/^\{+/, '')}" has no closing "}}".`;
     case 'unopened_tag':
-      return `"${tag}}}" has no opening "{{".`;
+      return `"${tag.replace(/\}+$/, '')}}}" has no opening "{{".`;
     case 'duplicate_open_tag':
       return `"${tag}" has "{{" twice.`;
     case 'duplicate_close_tag':

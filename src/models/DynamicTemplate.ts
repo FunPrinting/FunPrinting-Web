@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import type { TemplateEngineName, TemplateField } from '@/lib/templateFields';
 
 export interface IDynamicTemplate {
   _id: string;
@@ -11,6 +12,12 @@ export interface IDynamicTemplate {
   wordContent?: any; // JSON structure for backward compatibility
   placeholders: string[];
   formSchema?: any[]; // Form schema for dynamic form generation
+  /** How the Word file is filled: 'classic' (Standard, fields only) or 'docxtemplater' (Advanced, lists and yes/no parts). */
+  engine?: TemplateEngineName;
+  /** Form fields with their types. Older templates have none: read them with fieldsOf() (src/lib/templateFields.ts). */
+  fields?: TemplateField[];
+  /** Latest TemplateVersion number; templates from before versions are version 1. */
+  currentVersion?: number;
   // Technical details for different template types
   os?: string;
   dbms?: string;
@@ -82,6 +89,20 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     type: mongoose.Schema.Types.Mixed,
     required: false
   }],
+  engine: {
+    type: String,
+    enum: ['classic', 'docxtemplater'],
+    default: 'classic'
+  },
+  fields: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: undefined
+  },
+  currentVersion: {
+    type: Number,
+    min: 1,
+    default: 1
+  },
   // Technical details
   os: {
     type: String,

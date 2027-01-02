@@ -57,6 +57,7 @@ export interface IPayment {
     creatorUserId?: string;
     commissionPercent?: number;
     generationCount?: number; // documents generated with this purchase
+    versionN?: number; // TemplateVersion bought; generation uses that version's file, engine and fields
   };
 
   amounts: PaymentAmounts;
@@ -125,6 +126,7 @@ const paymentSchema = new Schema<IPayment>(
       creatorUserId: String,
       commissionPercent: Number,
       generationCount: { type: Number, default: 0 },
+      versionN: Number,
     },
 
     amounts: {
