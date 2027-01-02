@@ -1179,24 +1179,34 @@ function OrderPageContent() {
                 status={statusOf('files')}
                 summary={filesLine(files)}
                 onEdit={canOpen('files') ? () => goTo('files') : undefined}
-                description="PDF, Word or photos. Each document gets its own print options in the next step."
-                footer={files.length ? <div className="flex justify-end max-lg:hidden">{continueButton(continueFromFiles, !filesReady, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
+                description={files.length ? 'We picked the cheapest options. Tap a suggestion to change them, or change anything in the next step.' : 'PDF, Word or photos. We pick the print options for you.'}
+                footerDesktopOnly
+                footer={files.length ? <div className="flex justify-end">{continueButton(continueFromFiles, !filesReady, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
               >
-                <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
-                <p className="text-center text-[13px] text-muted-foreground" data-testid="no-file-links">
-                  No file?{' '}
-                  <Link href={chatHref} className="font-medium text-primary underline-offset-4 hover:underline">Order in chat</Link>
-                  {' · '}
-                  <Link href="/templates" className="font-medium text-primary underline-offset-4 hover:underline">Fill a template</Link>
-                </p>
-                {smartRows}
+                {files.length ? (
+                  <>
+                    {/* Files first once something is uploaded; adding more is a small button */}
+                    {smartRows}
+                    <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} compact />
+                  </>
+                ) : (
+                  <>
+                    <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
+                    <p className="text-center text-[13px] text-muted-foreground" data-testid="no-file-links">
+                      No file?{' '}
+                      <Link href={chatHref} className="font-medium text-primary underline-offset-4 hover:underline">Order in chat</Link>
+                      {' · '}
+                      <Link href="/templates" className="font-medium text-primary underline-offset-4 hover:underline">Fill a template</Link>
+                    </p>
+                  </>
+                )}
               </StepSection>
 
               {/* 3. How to print */}
               <StepSection
                 step={STEPS[2]}
                 status={statusOf('options')}
-                summary={optionsLine(files)}
+                summary={pendingPhoto ? 'Set when you make the photo sheet' : optionsLine(files)}
                 onEdit={canOpen('options') ? () => goTo('options') : undefined}
                 description="A4, black & white, single-sided, 1 copy unless you change it."
                 footer={
@@ -1294,8 +1304,8 @@ function OrderPageContent() {
         <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 p-3 backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }} data-testid="mobile-step-bar">
           <div className="mx-auto flex max-w-6xl items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs text-muted-foreground">{mobileHint}</p>
-              <p className="text-lg font-semibold tabular-nums">{totalText ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
+              <p className="truncate text-xs text-muted-foreground">{pendingPhoto ? 'Price shows once the sheet is made' : mobileHint}</p>
+              <p className="text-lg font-semibold tabular-nums">{(pendingPhoto ? null : totalText) ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
             </div>
             {files.length && active === 'pickup' ? (
               <Button variant="outline" size="icon" onClick={addAllToCart} disabled={addingToCart || paying} aria-label="Save to cart for later"><ShoppingCart /></Button>

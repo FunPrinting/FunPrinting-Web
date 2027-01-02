@@ -112,7 +112,18 @@ export function SmartFileRow({
           {suggestions.map((s) => (
             <li key={s.id} className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 py-1 pl-2.5 pr-1 text-sm" data-testid={`suggestion-${s.id}`}>
               <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden />
-              <span className="min-w-0 flex-1">{s.label}</span>
+              <span className="min-w-0 flex-1">
+                {/* Keep "save ₹6" on one line */}
+                {s.label.includes(' · ') ? (
+                  <>
+                    {s.label.slice(0, s.label.lastIndexOf(' · '))}
+                    {' · '}
+                    <span className="whitespace-nowrap font-medium">{s.label.slice(s.label.lastIndexOf(' · ') + 3)}</span>
+                  </>
+                ) : (
+                  s.label
+                )}
+              </span>
               <Button size="sm" variant="ghost" className="h-8 text-primary" onClick={() => onApply(s)} aria-label={`Apply: ${s.ariaLabel}`}>
                 Apply
               </Button>
