@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PayoutsCard } from '@/components/payouts/PayoutsCard';
 
 interface Template {
   id: string;
@@ -32,13 +33,13 @@ interface Earning {
   orderId: string;
   amount: number;
   platformShareAmount?: number;
-  status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled';
+  status: 'pending' | 'processing' | 'transferred' | 'paid' | 'failed' | 'cancelled';
   createdAt: string;
 }
 interface Summary { totalEarnings: number; pendingEarnings: number; paidEarnings: number; totalCount: number }
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
-const EARNING_LABEL: Record<Earning['status'], string> = { pending: 'Waiting for payout', processing: 'Being paid', paid: 'Paid', failed: 'Failed', cancelled: 'Refunded to the buyer' };
+const EARNING_LABEL: Record<Earning['status'], string> = { pending: 'Waiting for payout', processing: 'Being paid', transferred: 'Sent to your payout account', paid: 'Paid', failed: 'Failed', cancelled: 'Refunded to the buyer' };
 
 export default function MyTemplatesPage() {
   const router = useRouter();
@@ -120,7 +121,7 @@ export default function MyTemplatesPage() {
           <p className="mt-2 text-muted-foreground">Templates you made. Paid ones earn you money each time someone buys them.</p>
         </div>
         <div className="flex gap-2">
-          <Button asChild variant="outline"><Link href="/payout-settings"><Wallet />Payout details</Link></Button>
+          <Button asChild variant="outline"><a href="#payouts"><Wallet />Payout details</a></Button>
           <Button asChild><Link href="/templates/create"><Plus />New template</Link></Button>
         </div>
       </div>
@@ -189,6 +190,9 @@ export default function MyTemplatesPage() {
         </Card>
       ) : null}
 
+      <section id="payouts" className="mt-10 max-w-3xl scroll-mt-20">
+        <PayoutsCard owner="creator" />
+      </section>
       <Dialog open={Boolean(toDelete)} onOpenChange={(o) => !o && !deleting && setToDelete(null)}>
         <DialogContent>
           <DialogHeader>
@@ -236,7 +240,7 @@ export default function MyTemplatesPage() {
               ) : (
                 <p className="text-center text-sm text-muted-foreground">No one has bought this template yet.</p>
               )}
-              <p className="text-sm text-muted-foreground">Payouts go to the details in <Link href="/payout-settings" className="text-primary hover:underline">Payout details</Link>.</p>
+              <p className="text-sm text-muted-foreground">With a payout account (below the list of templates), your share is sent automatically once the buyer’s document is made. Without one, we pay you by hand.</p>
             </div>
           )}
         </DialogContent>

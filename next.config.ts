@@ -33,6 +33,8 @@ const nextConfig: NextConfig = {
       { source: '/dashboard', destination: '/my-orders', permanent: true },
       // Order sheets printed before the order page took over handover checks
       { source: '/verify-order/:id', destination: '/orders/:id', permanent: true },
+      // Creator payout details moved to the Payouts card on My templates (masked, Razorpay Route)
+      { source: '/payout-settings', destination: '/my-templates#payouts', permanent: false },
     ];
   },
   async headers() {

@@ -21,14 +21,14 @@ interface Earning {
   orderId: string;
   amount: number;
   platformShareAmount?: number;
-  status: 'pending' | 'processing' | 'paid' | 'failed' | 'cancelled';
+  status: 'pending' | 'processing' | 'transferred' | 'paid' | 'failed' | 'cancelled';
   notes?: string;
   createdAt: string;
 }
 interface Summary { totalEarnings: number; pendingEarnings: number; paidEarnings: number; platformEarnings: number; totalCount: number; pendingCount: number; paidCount: number }
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
-const STATUS_LABEL: Record<Earning['status'], string> = { pending: 'To pay', processing: 'Being paid', paid: 'Paid', failed: 'Failed', cancelled: 'Refunded' };
+const STATUS_LABEL: Record<Earning['status'], string> = { pending: 'To pay', processing: 'Being paid', transferred: 'Sent by Route', paid: 'Paid', failed: 'Failed', cancelled: 'Refunded' };
 const creatorOf = (e: Earning): Creator => (e.creatorUserId && typeof e.creatorUserId === 'object' ? e.creatorUserId : { email: String(e.creatorUserId ?? 'Unknown') });
 
 export default function AdminCreatorEarningsPage() {

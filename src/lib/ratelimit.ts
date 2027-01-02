@@ -259,3 +259,10 @@ export const templatePreviewRateLimit = new Ratelimit({
     prefix: 'ratelimit:template-preview',
     analytics: false,
 });
+/** Saving creator payout details (POST /api/creator/payout), per user: 5 per hour, like the shop one. */
+export const creatorPayoutRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, '1 h'),
+    prefix: 'ratelimit:creator-payout',
+    analytics: false,
+});
