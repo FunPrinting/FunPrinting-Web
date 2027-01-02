@@ -235,7 +235,7 @@ export function TemplateReviews({ templateId }: { templateId: string }) {
   return (
     <section id="reviews" aria-labelledby="reviews-title" className="mt-10">
       <Card>
-        <CardHeader><CardTitle id="reviews-title">Ratings and reviews</CardTitle></CardHeader>
+        <CardHeader><CardTitle><h2 id="reviews-title">Ratings and reviews</h2></CardTitle></CardHeader>
         <CardContent className="space-y-6">
           <div className="grid gap-6 sm:grid-cols-[auto_1fr] sm:items-center">
             <div className="text-center sm:pr-6">
