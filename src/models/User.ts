@@ -15,6 +15,11 @@ export interface IUser {
   failedCodCount?: number;
   codBlocked?: boolean;
   lastLogin?: Date;
+  /**
+   * First-order sign-in discount: set (atomically, once) when a checkout takes it; removed
+   * again if that payment fails or expires unpaid; kept after a refund.
+   */
+  firstOrderDiscount?: { claimedAt: Date; key: string; orderId?: string; paidAt?: Date };
   // Optional payout details for creator monetization
   upiId?: string;
   bankDetails?: {
@@ -48,6 +53,7 @@ const userSchema = new mongoose.Schema<IUser>({
   failedCodCount: { type: Number, default: 0, min: 0 },
   codBlocked: { type: Boolean, default: false },
   lastLogin: { type: Date, required: false },
+  firstOrderDiscount: { claimedAt: Date, key: String, orderId: String, paidAt: Date },
   upiId: { type: String, required: false, trim: true },
   bankDetails: {
     accountHolderName: { type: String, required: false, trim: true },

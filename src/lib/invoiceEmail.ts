@@ -9,8 +9,14 @@ import { IOrder } from '@/models/Order';
 /** Customer-entered text (names, file names, addresses) must not become HTML. */
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
-function generateInvoiceHTML(order: IOrder, deliveryNumber: string): string {
+export interface InvoiceEmailOptions {
+  /** Guest orders: the private order link (/orders/<id>?t=<token>), absolute. */
+  guestLink?: string;
+}
+function generateInvoiceHTML(order: IOrder, deliveryNumber: string, opts: InvoiceEmailOptions = {}): string {
   const d = order.deliveryOption;
+  const customerEmail = order.guest ? order.contactEmail || '' : order.customerInfo.email;
+  const pickupCode = order.guest ? order.guestAccess?.pickupCode : undefined;
   const deliveryMethod = d.type === 'pickup' ? 'Pickup from the shop' : d.method === 'shop' ? 'Delivered by the shop' : 'Courier delivery';
   const address = [d.flatBuilding, d.address, d.landmark, d.city, d.state, d.pinCode].filter(Boolean).join(', ');
   const paid = typeof order.amountPaid === 'number' ? order.amountPaid : order.amount;
@@ -82,7 +88,7 @@ function generateInvoiceHTML(order: IOrder, deliveryNumber: string): string {
               </div>
               <div class="detail-item">
                 <div class="detail-label">Email:</div>
-                <div class="detail-value">${esc(order.customerInfo.email)}</div>
+                <div class="detail-value">${esc(customerEmail)}</div>
               </div>
               <div class="detail-item">
                 <div class="detail-label">Phone:</div>
@@ -147,6 +153,15 @@ function generateInvoiceHTML(order: IOrder, deliveryNumber: string): string {
             </div>
           </div>
           
+          ${opts.guestLink || (pickupCode && d.type === 'pickup') ? `
+          <div style="background: #ecfdf5; border: 1px solid #a7f3d0; padding: 20px; border-radius: 8px; margin-bottom: 20px; text-align: center;">
+            ${pickupCode && d.type === 'pickup' ? `<h3 style="color: #065f46; margin: 0 0 8px 0;">Your pickup code</h3>
+            <p style="font-family: monospace; font-size: 32px; letter-spacing: 8px; margin: 0; color: #111827;">${esc(pickupCode)}</p>
+            <p style="color: #4b5563; margin: 8px 0 12px 0; font-size: 14px;">Tell the shop this code when you collect your prints (or the name on the order).</p>` : ''}
+            ${opts.guestLink ? `<p style="margin: 0;"><a href="${esc(opts.guestLink)}" style="color: #047857; font-weight: bold;">Track your order</a></p>
+            <p style="color: #6b7280; margin: 6px 0 0 0; font-size: 12px;">This private link shows your order. Don't share it.</p>` : ''}
+          </div>
+          ` : ''}
           ${d.type === 'delivery' && d.method === 'shop' && d.handover?.code ? `
           <div style="background: #eef2ff; border: 1px solid #c7d2fe; padding: 20px; border-radius: 8px; margin-bottom: 20px; text-align: center;">
             <h3 style="color: #3730a3; margin: 0 0 8px 0;">Your delivery code</h3>
@@ -176,7 +191,7 @@ function generateInvoiceHTML(order: IOrder, deliveryNumber: string): string {
 /**
  * Send invoice email with PDF attachment
  */
-export async function sendInvoiceEmail(order: IOrder, deliveryNumber: string): Promise<boolean> {
+export async function sendInvoiceEmail(order: IOrder, deliveryNumber: string, opts: InvoiceEmailOptions = {}): Promise<boolean> {
   try {
     console.log(`📧 Generating invoice for order ${order.orderId}...`);
 
@@ -185,7 +200,7 @@ export async function sendInvoiceEmail(order: IOrder, deliveryNumber: string): P
     console.log(`✅ Invoice PDF generated (${pdfBuffer.length} bytes)`);
 
     // Generate HTML email body
-    const htmlBody = generateInvoiceHTML(order, deliveryNumber);
+    const htmlBody = generateInvoiceHTML(order, deliveryNumber, opts);
 
     const fromAddress = process.env.EMAIL_HOST_USER || process.env.EMAIL_USER || 'no-reply@funprinting.store';
     const textBody = `Thank you for your order #${order.orderId} at Fun Printing!
@@ -194,13 +209,13 @@ Your PDF invoice is attached to this email.
 
 Order Total: ₹${(typeof order.amount === 'number' ? order.amount : 0).toFixed(2)}
 Payment Status: ${order.paymentStatus === 'completed' ? 'Paid' : (order.paymentStatus || 'Pending')}
-
+${order.guest && order.guestAccess?.pickupCode && order.deliveryOption?.type === 'pickup' ? `Pickup code: ${order.guestAccess.pickupCode}\n` : ''}${opts.guestLink ? `Track your order: ${opts.guestLink}\n` : ''}
 Thank you for choosing Fun Printing!`;
 
     // Send email
     const mailOptions = {
       from: fromAddress,
-      to: order.customerInfo.email,
+      to: order.guest ? order.contactEmail : order.customerInfo.email,
       subject: `Invoice for order #${order.orderId} | Fun Printing`,
       text: textBody,
       html: htmlBody,

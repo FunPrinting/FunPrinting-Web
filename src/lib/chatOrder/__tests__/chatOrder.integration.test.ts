@@ -174,6 +174,8 @@ describe('chat order flow', () => {
     expect(chatOrder.chatConversationId).toBe(id);
     expect((await Conversation.findOne({ conversationId: id }).lean())?.orderId).toBe(chatOrder.orderId);
 
+    // The web order page also offers the first-order sign-in discount; compare without it
+    await User.updateOne({ email: ALICE.email }, { $set: { firstOrderDiscount: { claimedAt: new Date(), key: 'used-before' } } });
     const res = await apiCheckout(
       json('/api/checkout', {
         idempotencyKey: 'web-checkout-1',

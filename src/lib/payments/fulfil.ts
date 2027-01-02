@@ -68,6 +68,10 @@ export async function settlePaid(input: SettleInput): Promise<SettleResult> {
       await flagForReview(updated._id, `Amount paid ${updated.amountPaid} paise differs from charged ${updated.amounts.total} paise`);
     }
     logger.info({ referenceId: updated.referenceId, source: input.source }, 'payment settled');
+    if (updated.discount?.amountPaise && updated.orderId) {
+      const { markFirstOrderDiscountPaid } = await import('@/lib/payments/firstOrder');
+      await markFirstOrderDiscountPaid(updated.userId, updated.orderId).catch((error) => logger.error({ err: error, referenceId: updated.referenceId }, 'could not record first-order discount use'));
+    }
     return { outcome: 'paid', payment: updated };
   }
 
@@ -191,6 +195,19 @@ async function sendInvoice(p: IPayment) {
   const order = await Order.findOne({ orderId: p.orderId });
   if (!order) return;
   const { sendInvoiceEmail } = await import('@/lib/invoiceEmail');
+  if (order.guest) {
+    // Guests get the receipt only if they gave an email; it carries the private link
+    if (!order.contactEmail) return;
+    const { guestOrderPath, unsealGuestToken } = await import('@/lib/guest/token');
+    const { appBaseUrl } = await import('@/lib/payments/config');
+    const token = unsealGuestToken(order.guestAccess?.tokenSealed);
+    const base = appBaseUrl(process.env.NEXTAUTH_URL || 'https://www.funprinting.store');
+    const guestLink = token ? `${base}${guestOrderPath(order.orderId, token)}` : undefined;
+    const ok = await sendInvoiceEmail(order, order.deliveryNumber ?? '', { guestLink });
+    if (!ok) throw new Error('Invoice email was not sent');
+    await Order.updateOne({ _id: order._id }, { $unset: { 'guestAccess.tokenSealed': '' } });
+    return;
+  }
   const ok = await sendInvoiceEmail(order, order.deliveryNumber ?? '');
   if (!ok) throw new Error('Invoice email was not sent');
 }

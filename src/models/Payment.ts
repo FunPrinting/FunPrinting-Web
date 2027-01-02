@@ -30,6 +30,7 @@ export interface PaymentAmounts {
   partnerShare?: number; // paise, Route transfer to the partner (if any)
   creatorShare?: number; // paise, template creator earning (if any)
   platformShare?: number; // paise
+  discount?: number; // paise taken off the subtotal (platform-funded)
 }
 
 export interface PaymentEvent {
@@ -59,6 +60,12 @@ export interface IPayment {
   };
 
   amounts: PaymentAmounts;
+  /** Platform discount on this attempt (first order after sign-in). */
+  discount?: { kind: 'first_order'; amountPaise: number; percent: number };
+  /** Guest checkout: no account; contact details and the private link token hash. */
+  guest?: boolean;
+  guestContact?: { name: string; phone: string; email?: string };
+  guestTokenHash?: string;
   currency: 'INR';
   partnerId?: string;
   partnerAccountId?: string;
@@ -127,7 +134,12 @@ const paymentSchema = new Schema<IPayment>(
       partnerShare: { type: Number, min: 0 },
       creatorShare: { type: Number, min: 0 },
       platformShare: { type: Number, min: 0 },
+      discount: { type: Number, min: 0 },
     },
+    discount: { kind: { type: String, enum: ['first_order'] }, amountPaise: Number, percent: Number },
+    guest: Boolean,
+    guestContact: { name: String, phone: String, email: String },
+    guestTokenHash: String,
     currency: { type: String, enum: ['INR'], default: 'INR' },
     partnerId: String,
     partnerAccountId: String,
