@@ -9,7 +9,7 @@ const KEY = 'pendingTemplateFormData';
 
 export interface PendingGeneration {
   templateId: string;
-  formData: Record<string, string>;
+  formData: Record<string, unknown>;
   /** Set after a paid template's payment; the server checks it before creating anything. */
   paymentRef?: string;
 }

@@ -14,35 +14,26 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
+import { displayValue, emptyValues, FieldInput, missingFields, type FieldValues } from '@/components/templates/FieldInputs';
+import { fieldsOf, type TemplateField } from '@/lib/templateFields';
 
-interface Field {
-  key: string;
-  type: string;
-  label: string;
-  required: boolean;
-  placeholder?: string;
-  defaultPlaceholder?: string;
-}
 interface Template {
   id: string;
   name: string;
   description: string;
   category: string;
   placeholders: string[];
-  formSchema: Field[];
+  formSchema?: unknown[];
+  /** Typed fields (older templates: derived from formSchema/placeholders). */
+  fields: TemplateField[];
   isPaid: boolean;
   price: number;
   allowFreeDownload: boolean;
   /** Signed-in creator (or admin): no payment needed. */
   isOwner?: boolean;
 }
-
-const inputType = (t: string) => (['email', 'tel', 'date', 'number'].includes(t) ? t : 'text');
 
 export default function TemplateFillPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -51,7 +42,7 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
   const signedIn = status === 'authenticated';
   const [template, setTemplate] = useState<Template | null>(null);
   const [problem, setProblem] = useState('');
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<FieldValues>({});
   const [review, setReview] = useState(false);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
@@ -65,18 +56,18 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.success) throw new Error(res.status === 403 ? 'This template is private.' : res.status === 404 ? 'We couldn’t find this template.' : data.error || 'We couldn’t load this template.');
         const t = data.template as Template;
-        // Older templates only list placeholders
-        const fields: Field[] = Array.isArray(t.formSchema) && t.formSchema.length ? t.formSchema : (t.placeholders ?? []).map((key) => ({ key, label: key, type: 'text', required: true }));
-        setTemplate({ ...t, formSchema: fields });
+        // Older templates only have formSchema or placeholders
+        const fields = fieldsOf(t);
+        setTemplate({ ...t, fields });
         // Answers saved before a Google sign-in redirect come back with the page
         const saved = readPending(id);
         // Keep what was typed when the template is reloaded after signing in
-        setValues((prev) => (Object.keys(prev).length ? prev : Object.fromEntries(fields.map((f) => [f.key, (!saved?.paymentRef && saved?.formData?.[f.key]) || '']))));
+        setValues((prev) => (Object.keys(prev).length ? prev : emptyValues(fields, saved?.paymentRef ? null : saved?.formData)));
       })
       .catch((e) => setProblem(e instanceof Error ? e.message : 'We couldn’t load this template.'));
   }, [id, status]);
 
-  const missing = useMemo(() => (template?.formSchema ?? []).filter((f) => f.required && !values[f.key]?.trim()), [template, values]);
+  const missing = useMemo(() => missingFields(template?.fields ?? [], values), [template, values]);
   const ownerFree = Boolean(template?.isOwner && template.isPaid && template.price > 0);
   const paid = Boolean(template?.isPaid && template.price > 0 && !template.isOwner);
   const totals = paid ? withProcessingFee(Math.round(template!.price * 100)) : null;
@@ -98,7 +89,7 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (missing.length) return setError(`Please fill in: ${missing.map((f) => f.label).join(', ')}.`);
+    if (missing.length) return setError(`Please fill in: ${missing.join(', ')}.`);
     setError('');
     if (!signedIn) return setAuthOpen(true);
     if (paid) return setReview(true);
@@ -140,10 +131,10 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
           <CardContent className="space-y-5">
             {error ? <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert> : null}
             <dl className="divide-y rounded-lg border">
-              {template.formSchema.map((f) => (
-                <div key={f.key} className="grid gap-1 px-4 py-2.5 text-sm sm:grid-cols-3">
+              {template.fields.map((f) => (
+                <div key={f.name} className="grid gap-1 px-4 py-2.5 text-sm sm:grid-cols-3">
                   <dt className="text-muted-foreground">{f.label}</dt>
-                  <dd className="whitespace-pre-wrap break-words sm:col-span-2">{values[f.key] || <span className="text-muted-foreground">—</span>}</dd>
+                  <dd className="whitespace-pre-wrap break-words sm:col-span-2">{displayValue(f, values[f.name]) || <span className="text-muted-foreground">—</span>}</dd>
                 </div>
               ))}
             </dl>
@@ -169,16 +160,9 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
             </CardHeader>
             <CardContent className="space-y-5">
               {error ? <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert> : null}
-              {template.formSchema.map((f) => {
-                const hint = f.placeholder || f.defaultPlaceholder || '';
-                const common = { id: `f-${f.key}`, name: f.key, value: values[f.key] ?? '', placeholder: hint, onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValues((v) => ({ ...v, [f.key]: e.target.value })), 'aria-required': f.required } as const;
-                return (
-                  <div key={f.key} className="space-y-2">
-                    <Label htmlFor={common.id}>{f.label}{f.required ? <span aria-hidden> *</span> : <span className="font-normal text-muted-foreground"> (optional)</span>}</Label>
-                    {f.type === 'textarea' ? <Textarea {...common} rows={4} /> : <Input {...common} type={inputType(f.type)} />}
-                  </div>
-                );
-              })}
+              {template.fields.map((f, i) => (
+                <FieldInput key={f.name} field={f} id={`f-${i}`} value={values[f.name]} onChange={(v) => setValues((all) => ({ ...all, [f.name]: v }))} />
+              ))}
             </CardContent>
           </Card>
           <div className="mt-6 flex flex-wrap items-center gap-3">
