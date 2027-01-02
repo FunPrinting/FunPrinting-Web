@@ -198,7 +198,9 @@ describe('Advanced templates through the API', () => {
     expect(t.fields[3]).toMatchObject({ name: 'Experiments', type: 'list', fields: [{ name: 'No', type: 'number' }, { name: 'Title', type: 'text' }] });
     expect(t.placeholders).toEqual(['Name', 'Branch', 'Girls', 'Experiments']);
     expect(t.versions).toEqual([expect.objectContaining({ n: 1, engine: 'docxtemplater' })]);
-
+    // Creating a template also schedules its page-1 preview; only the fill matters here
+    mocks.after.length = 0;
+    mocks.converted.length = 0;
     const { status, body } = await gen({ templateId: id, formData: { Name: 'Riya', Branch: 'CSE', Girls: true, Experiments: experiments } });
     expect(status, JSON.stringify(body)).toBe(200);
     const stored = mocks.files.get(body.wordUrl)!;
@@ -219,6 +221,7 @@ describe('Advanced templates through the API', () => {
       { name: 'Girls', type: 'yesno', required: false },
       { name: 'Experiments', type: 'list', required: true, fields: [{ name: 'No', type: 'number', required: true }, { name: 'Title', type: 'text', required: true }] },
     ] });
+    mocks.after.length = 0; // the page-1 preview scheduled by create
     const tooMany = Array.from({ length: 51 }, (_, i) => ({ No: String(i), Title: 't' }));
     const { status, body } = await gen({ templateId: id, formData: { Name: 'R2D2', Branch: 'ME', Girls: 'maybe', Experiments: tooMany } });
     expect(status).toBe(400);

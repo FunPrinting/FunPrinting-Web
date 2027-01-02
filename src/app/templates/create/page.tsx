@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
-import { ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Upload, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Upload } from 'lucide-react';
 import { downloadFile, safeFileName } from '@/lib/templates/download';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';

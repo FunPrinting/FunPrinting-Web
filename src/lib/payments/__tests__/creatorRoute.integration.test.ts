@@ -64,9 +64,9 @@ vi.mock('@/lib/ratelimit', () => ({ checkRateLimit: vi.fn(async () => null), get
 // Document generation itself is not under test here
 vi.mock('@/lib/documents/templates', async (orig) => ({
   ...(await orig<typeof import('@/lib/documents/templates')>()),
-  loadTemplateDocx: vi.fn(async () => ({ template: { name: 'T' }, docx: Buffer.from('docx') })),
+  loadTemplateDocx: vi.fn(async () => ({ template: { name: 'T' }, docx: Buffer.from('docx'), engine: 'classic', fields: [], versionN: 1 })),
 }));
-vi.mock('@/lib/docxProcessor', () => ({ fillDocxTemplate: vi.fn(async () => Buffer.from('filled')) }));
+vi.mock('@/lib/docxProcessor', async (orig) => ({ ...(await orig<typeof import('@/lib/docxProcessor')>()), fillDocxTemplate: vi.fn(async () => Buffer.from('filled')) }));
 vi.mock('@/lib/documents/generatedFiles', () => ({ uploadGeneratedFile: vi.fn(async () => 'https://files.example/f') }));
 vi.mock('@/lib/jobStore', () => ({ jobStore: { set: vi.fn(async () => {}), get: vi.fn() }, JobStoreError: class JobStoreError extends Error {}, redis: {} }));
 vi.mock('@/lib/documents/convert', async (orig) => ({ ...(await orig<typeof import('@/lib/documents/convert')>()), docxToPdf: vi.fn(async () => ({ pdf: Buffer.from('%PDF-'), provider: 'gotenberg' })) }));
