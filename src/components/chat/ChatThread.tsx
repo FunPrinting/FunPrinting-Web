@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Bot, Loader2, Megaphone, Send } from 'lucide-react';
+import { scrollListToEnd } from '@/lib/chat/scroll';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -27,10 +28,13 @@ export function ChatThread({
   const { messages, loading, hasOlder, loadingOlder, loadOlder, addLocal, refresh } = useChatMessages({ conversationId, role });
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const scrolledOnce = useRef(false);
   const lastId = messages[messages.length - 1]?._id;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!lastId) return;
+    scrollListToEnd(listRef.current, scrolledOnce.current);
+    scrolledOnce.current = true;
   }, [lastId]);
   const send = async () => {
     const body = draft.trim();
@@ -73,7 +77,7 @@ export function ChatThread({
 
   return (
     <div className={cn('flex flex-col', className)}>
-      <div className="flex-1 space-y-3 overflow-y-auto px-1 py-3 max-h-96 min-h-52">
+      <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-1 py-3 max-h-96 min-h-52">
         {hasOlder ? (
           <div className="flex justify-center">
             <Button type="button" variant="ghost" size="sm" onClick={() => void loadOlder()} disabled={loadingOlder}>
@@ -137,7 +141,7 @@ export function ChatThread({
             );
           })
         )}
-        <div ref={bottomRef} />
+
       </div>
 
       <form

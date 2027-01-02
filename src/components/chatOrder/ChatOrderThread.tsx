@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Bot, Camera, Check, CheckCheck, FileText, Loader2, Paperclip, SendHorizontal, Store, UserRound } from 'lucide-react';
+import { scrollListToEnd } from '@/lib/chat/scroll';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -71,7 +72,8 @@ export function ChatOrderThread({ conversationId }: { conversationId: string }) 
   const [waitingRef, setWaitingRef] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const cameraInput = useRef<HTMLInputElement | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const scrolledOnce = useRef(false);
 
   const applyDraft = useCallback((d: DraftView | null | undefined) => {
     if (!d) return;
@@ -91,7 +93,9 @@ export function ChatOrderThread({ conversationId }: { conversationId: string }) 
 
   const lastId = messages[messages.length - 1]?._id;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!lastId && !uploads.length) return;
+    scrollListToEnd(listRef.current, scrolledOnce.current);
+    scrolledOnce.current = true;
   }, [lastId, uploads.length]);
 
   const post = useCallback(
@@ -267,7 +271,7 @@ export function ChatOrderThread({ conversationId }: { conversationId: string }) 
       </header>
 
       {/* Messages */}
-      <div className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-3 py-4 sm:px-6" role="log" aria-label="Messages" aria-busy={loading}>
+      <div ref={listRef} className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6" role="log" aria-label="Messages" aria-busy={loading}>
         {hasOlder ? (
           <div className="mb-3 flex justify-center">
             <Button variant="secondary" size="sm" className="rounded-full" onClick={() => void loadOlder()} disabled={loadingOlder}>
@@ -308,7 +312,7 @@ export function ChatOrderThread({ conversationId }: { conversationId: string }) 
             </div>
           </div>
         ))}
-        <div ref={bottomRef} />
+
       </div>
 
       {dragging ? (
