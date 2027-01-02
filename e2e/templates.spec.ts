@@ -12,7 +12,7 @@ test.describe('templates', () => {
       success: true,
       templates: [
         { ...TEMPLATE, isMine: false, purchaseCount: 3, rank: 1, isFavorite: false },
-        { ...TEMPLATE, id: 'tpl-2', name: 'Assignment front page', description: undefined, category: 'assignment', isPaid: true, price: 49, isMine: false, purchaseCount: 0, rank: null, isFavorite: false },
+        { ...TEMPLATE, id: 'tpl-2', name: 'Assignment front page', description: undefined, isPaid: true, price: 49, isMine: false, purchaseCount: 0, rank: null, isFavorite: false },
       ],
     });
     await page.goto('/templates');

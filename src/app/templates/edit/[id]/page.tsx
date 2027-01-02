@@ -6,7 +6,6 @@ import { useParams, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Download, Loader2, Upload } from 'lucide-react';
-import { TEMPLATE_CATEGORIES } from '@/lib/templates';
 import { downloadFile, safeFileName } from '@/lib/templates/download';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -22,7 +20,7 @@ interface Template {
   id: string;
   name: string;
   description: string;
-  category: string;
+  category?: string;
   placeholders: string[];
   wordUrl?: string;
   isPublic: boolean;
@@ -43,7 +41,7 @@ export default function EditTemplatePage() {
   const [replacing, setReplacing] = useState(false);
   const [hasPayout, setHasPayout] = useState<boolean | null>(null);
   const [commission, setCommission] = useState(20);
-  const [form, setForm] = useState({ name: '', description: '', category: 'other', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
+  const [form, setForm] = useState({ name: '', description: '', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
 
   const load = useCallback(async () => {
     try {
@@ -52,7 +50,7 @@ export default function EditTemplatePage() {
       if (!res.ok || !data.template) throw new Error(data.error || 'We couldn’t load this template.');
       const t: Template = data.template;
       setTemplate(t);
-      setForm({ name: t.name, description: t.description ?? '', category: t.category || 'other', isPublic: t.isPublic, isPaid: t.isPaid, price: t.price ? String(t.price) : '', allowFreeDownload: t.allowFreeDownload !== false });
+      setForm({ name: t.name, description: t.description ?? '', isPublic: t.isPublic, isPaid: t.isPaid, price: t.price ? String(t.price) : '', allowFreeDownload: t.allowFreeDownload !== false });
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'We couldn’t load this template.');
     }
@@ -93,7 +91,7 @@ export default function EditTemplatePage() {
       const res = await fetch(`/api/templates/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: form.name, description: form.description, category: form.category, isPublic: form.isPublic, isPaid: form.isPaid, price: form.isPaid ? price : 0, allowFreeDownload: form.allowFreeDownload }),
+        body: JSON.stringify({ name: form.name, description: form.description, isPublic: form.isPublic, isPaid: form.isPaid, price: form.isPaid ? price : 0, allowFreeDownload: form.allowFreeDownload }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data.error || 'We couldn’t save your changes.');
@@ -159,13 +157,6 @@ export default function EditTemplatePage() {
           <CardContent className="space-y-4">
             <div className="space-y-2"><Label htmlFor="e-name">Name</Label><Input id="e-name" maxLength={100} value={form.name} onChange={(e) => set('name', e.target.value)} required /></div>
             <div className="space-y-2"><Label htmlFor="e-desc">Description</Label><Textarea id="e-desc" rows={3} maxLength={500} value={form.description} onChange={(e) => set('description', e.target.value)} /></div>
-            <div className="space-y-2">
-              <Label htmlFor="e-cat">Category</Label>
-              <Select value={form.category} onValueChange={(v) => set('category', v)}>
-                <SelectTrigger id="e-cat" className="w-full sm:w-64"><SelectValue /></SelectTrigger>
-                <SelectContent>{TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
           </CardContent>
         </Card>
 

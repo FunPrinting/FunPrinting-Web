@@ -7,12 +7,10 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { FileText, Plus, RefreshCw, Search } from 'lucide-react';
 import { borderCss, DEFAULT_BORDER, type BorderPreference } from '@/lib/templateBorders';
-import { TEMPLATE_CATEGORIES } from '@/lib/templates';
 import { TemplateCard, type TemplateSummary } from '@/components/templates/TemplateCard';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
@@ -26,7 +24,6 @@ export default function TemplatesPage() {
   const [error, setError] = useState('');
   const [view, setView] = useState<View>('all');
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('all');
   const [border, setBorder] = useState<BorderPreference>(DEFAULT_BORDER);
 
   const load = useCallback(async () => {
@@ -69,12 +66,11 @@ export default function TemplatesPage() {
     return (templates ?? []).filter((t) => {
       if (view === 'favourites' && !t.isFavorite) return false;
       if (view === 'mine' && !t.isMine) return false;
-      if (category !== 'all' && t.category !== category) return false;
       return !q || t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q);
     });
-  }, [templates, view, search, category]);
+  }, [templates, view, search]);
 
-  const top = view === 'all' && !search && category === 'all' ? shown.filter((t) => t.rank).sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)) : [];
+  const top = view === 'all' && !search ? shown.filter((t) => t.rank).sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9)) : [];
   const rest = shown.filter((t) => !top.includes(t));
   const favStyle = borderCss(border);
 
@@ -93,13 +89,6 @@ export default function TemplatesPage() {
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search templates" aria-label="Search templates" className="pl-9" />
         </div>
-        <Select value={category} onValueChange={setCategory}>
-          <SelectTrigger className="w-48" aria-label="Category"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All categories</SelectItem>
-            {TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
         {signedIn ? (
           <Tabs value={view} onValueChange={(v) => setView(v as View)}>
             <TabsList>
@@ -124,7 +113,7 @@ export default function TemplatesPage() {
             <span className="grid size-12 place-items-center rounded-full bg-accent text-accent-foreground"><FileText className="size-6" aria-hidden /></span>
             <h2 className="font-semibold">{view === 'favourites' ? 'No favourites yet' : view === 'mine' ? 'You haven’t made a template yet' : 'No templates found'}</h2>
             <p className="max-w-sm text-sm text-muted-foreground">
-              {view === 'favourites' ? 'Tap the heart on a template to keep it here.' : view === 'mine' ? 'Upload a Word file with {{placeholders}} and others can fill it in.' : 'Try a different search or category.'}
+              {view === 'favourites' ? 'Tap the heart on a template to keep it here.' : view === 'mine' ? 'Upload a Word file with {{placeholders}} and others can fill it in.' : 'Try a different search.'}
             </p>
             {view === 'mine' ? <Button asChild><Link href="/templates/create">Create a template</Link></Button> : null}
           </CardContent></Card>

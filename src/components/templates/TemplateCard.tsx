@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { Heart, Medal } from 'lucide-react';
-import { categoryLabel, priceLabel } from '@/lib/templates';
+import { priceLabel } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,6 @@ export interface TemplateSummary {
   id: string;
   name: string;
   description: string;
-  category: string;
   isPublic: boolean;
   isPaid: boolean;
   price: number;
@@ -39,7 +38,6 @@ export function TemplateCard({ t, favouriteStyle, onToggleFavourite }: { t: Temp
         <div className="min-w-0 space-y-2">
           <CardTitle className="line-clamp-2 text-base">{t.name}</CardTitle>
           <div className="flex flex-wrap gap-1.5">
-            <Badge variant="secondary">{categoryLabel(t.category)}</Badge>
             <Badge variant={t.isPaid ? 'default' : 'outline'}>{priceLabel(t)}</Badge>
             {rank ? <Badge variant="outline" className="gap-1"><Medal className="size-3" style={{ color: rank.colour }} aria-hidden />{rank.label}</Badge> : null}
             {t.isMine && !t.isPublic ? <Badge variant="outline">Only you</Badge> : null}

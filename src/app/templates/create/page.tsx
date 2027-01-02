@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import { ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Upload, X } from 'lucide-react';
-import { TEMPLATE_CATEGORIES } from '@/lib/templates';
 import { downloadFile, safeFileName } from '@/lib/templates/download';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -42,7 +40,7 @@ export default function CreateTemplatePage() {
   const [fields, setFields] = useState<string[]>([]);
   const [sample, setSample] = useState<Record<string, string>>({});
   const [newField, setNewField] = useState('');
-  const [form, setForm] = useState({ name: '', description: '', category: 'lab-manual', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
+  const [form, setForm] = useState({ name: '', description: '', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
   const [hasPayout, setHasPayout] = useState<boolean | null>(null);
   const [commission, setCommission] = useState(20);
   const [savedId, setSavedId] = useState('');
@@ -158,7 +156,6 @@ export default function CreateTemplatePage() {
         body: JSON.stringify({
           templateName: form.name.trim(),
           description: form.description.trim(),
-          category: form.category,
           pdfUrl: fileUrl,
           wordContent: { paragraphs: [], tables: [] },
           placeholders: fields,
@@ -221,13 +218,6 @@ export default function CreateTemplatePage() {
             <CardContent className="space-y-4">
               <div className="space-y-2"><Label htmlFor="t-name">Name</Label><Input id="t-name" maxLength={100} value={form.name} onChange={(e) => set('name', e.target.value)} required /></div>
               <div className="space-y-2"><Label htmlFor="t-desc">Description</Label><Textarea id="t-desc" rows={3} maxLength={500} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="What is it for? Who is it for?" /></div>
-              <div className="space-y-2">
-                <Label htmlFor="t-cat">Category</Label>
-                <Select value={form.category} onValueChange={(v) => set('category', v)}>
-                  <SelectTrigger id="t-cat" className="w-full sm:w-64"><SelectValue /></SelectTrigger>
-                  <SelectContent>{TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
-                </Select>
-              </div>
             </CardContent>
           </Card>
 

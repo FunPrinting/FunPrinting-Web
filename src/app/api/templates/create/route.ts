@@ -306,7 +306,7 @@ export async function POST(request: NextRequest) {
       id: templateId,
       name: templateName.trim(),
       description: description || 'Dynamic template',
-      category: category || 'other',
+      ...(category ? { category } : {}), // legacy clients only
       // Stored only when it is our own file (it is downloaded again later)
       pdfUrl: isTrustedFileUrl(pdfUrl) ? pdfUrl : '',
       wordUrl: wordUrl,
