@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import Order from '@/models/Order';
 import Partner from '@/models/Partner';
-import { requireUser, canAccessOrder } from '@/lib/authz';
+import { requireUser, canAccessOrder, getCustomerUser, type SessionUser } from '@/lib/authz';
+import { guestTokenFrom, guestTokenMatches } from '@/lib/guest/token';
 import Payment from '@/models/Payment';
 import { cancelPaymentLink } from '@/lib/payments/razorpayApi';
 import { syncPaymentFromRazorpay } from '@/lib/payments/reconcile';
+import { releaseFirstOrderDiscount } from '@/lib/payments/firstOrder';
 
 export async function DELETE(
   request: NextRequest,
@@ -80,6 +82,7 @@ export async function DELETE(
 
     // Kept (not deleted) so a payment that still arrives finds its order and is reviewed
     await Order.updateOne({ _id: order._id, status: 'pending_payment' }, { $set: { status: 'cancelled', paymentStatus: 'failed' } });
+    await releaseFirstOrderDiscount(order.orderId).catch(() => undefined);
     console.log(`✅ Order ${order.orderId} cancelled by user`);
 
     return NextResponse.json({
@@ -96,12 +99,36 @@ export async function DELETE(
   }
 }
 
+/** Order fields never sent to the browser (the guest token hash and its sealed copy). */
+function publicOrder(order: { toObject: () => Record<string, any> }) {
+  const o = order.toObject();
+  if (o.guestAccess) {
+    const rest = { ...o.guestAccess };
+    delete rest.tokenHash;
+    delete rest.tokenSealed;
+    o.guestAccess = rest;
+  }
+  return o;
+}
+
+/**
+ * GET /api/orders/[id] — the owner (or an admin) sees the order; a guest sees it with the
+ * private link token (`x-guest-token` header, or `?t=`), compared in constant time
+ * against the stored hash. Anything else is 404.
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireUser(request);
-  if (auth instanceof NextResponse) return auth;
+  const guestToken = guestTokenFrom(request);
+  let auth: SessionUser | null = null;
+  if (!guestToken) {
+    const required = await requireUser(request);
+    if (required instanceof NextResponse) return required;
+    auth = required;
+  } else {
+    auth = await getCustomerUser(request);
+  }
 
   try {
     await connectDB();
@@ -120,15 +147,16 @@ export async function GET(
       );
     }
 
-    // Only the order owner or an admin may access this order.
+    // Only the order owner, an admin, or the holder of the guest link may access this order.
     // Respond 404 (not 403) so order IDs cannot be probed.
-    if (!canAccessOrder(auth, order)) {
+    const viaToken = Boolean(guestToken && order.guest && guestTokenMatches(guestToken, order.guestAccess?.tokenHash));
+    if (!viaToken && !canAccessOrder(auth, order)) {
       return NextResponse.json(
         { success: false, error: 'Order not found' },
         { status: 404 }
       );
     }
-    
+
     // Find the partner if partnerId exists
     let partnerInfo = null;
     const partnerId = order.partnerId || order.deliveryOption?.partnerId;
@@ -149,9 +177,10 @@ export async function GET(
     return NextResponse.json({
       success: true,
       order: {
-        ...order.toObject(),
+        ...publicOrder(order),
         partnerInfo
-      }
+      },
+      ...(viaToken ? { guestView: true } : {})
     });
 
   } catch (error) {

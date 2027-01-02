@@ -4,7 +4,8 @@ import Payment, { type IPayment, type PaymentPurpose } from '@/models/Payment';
 import Order from '@/models/Order';
 import { createPaymentLink, type RouteTransfer } from '@/lib/payments/razorpayApi';
 import { callbackUrl, isRouteEnabled, LINK_TTL_MINUTES } from '@/lib/payments/config';
-import { partnerShareOf, type Totals } from '@/lib/payments/money';
+import { type Totals } from '@/lib/payments/money';
+import { sharesWithDiscount, type OrderDiscount } from '@/lib/payments/discount';
 import { logger } from '@/lib/logger';
 import type { SessionUser } from '@/lib/authz';
 
@@ -14,17 +15,24 @@ export interface CheckoutResult {
   redirectUrl?: string;
   isCod?: boolean;
   orderId?: string;
-  amounts: { subtotal: number; fee: number; total: number }; // paise
+  amounts: { subtotal: number; fee: number; total: number; discount?: number }; // paise
   expiresAt: string;
+  /** First-order discount applied by the server (never sent by the client). */
+  discount?: OrderDiscount;
+  /** Guest checkout only: the private order link token, returned once. */
+  guestToken?: string;
+  /** Guest checkout only: /orders/<id>?t=<token>. */
+  guestOrderUrl?: string;
 }
 
-export function toCheckoutResult(p: Pick<IPayment, 'referenceId' | 'razorpay' | 'orderId' | 'amounts' | 'expiresAt'>): CheckoutResult {
+export function toCheckoutResult(p: Pick<IPayment, 'referenceId' | 'razorpay' | 'orderId' | 'amounts' | 'expiresAt'> & { discount?: IPayment['discount'] }): CheckoutResult {
   return {
     referenceId: p.referenceId,
     paymentUrl: p.razorpay.shortUrl || '',
     orderId: p.orderId,
-    amounts: { subtotal: p.amounts.subtotal, fee: p.amounts.fee, total: p.amounts.total },
+    amounts: { subtotal: p.amounts.subtotal, fee: p.amounts.fee, total: p.amounts.total, ...(p.amounts.discount ? { discount: p.amounts.discount } : {}) },
     expiresAt: new Date(p.expiresAt).toISOString(),
+    ...(p.discount?.amountPaise ? { discount: { kind: p.discount.kind, amountPaise: p.discount.amountPaise, percent: p.discount.percent } } : {}),
   };
 }
 
@@ -84,12 +92,21 @@ export const newPaymentAttempt = {
     templateId?: string;
     template?: IPayment['template'];
     creatorShare?: number;
+    /** Platform discount already taken off totals.subtotal; the partner share is on the full amount. */
+    discount?: OrderDiscount;
+    guest?: { name: string; phone: string; email?: string; tokenHash: string };
   }) {
     const referenceId = await nextReferenceId(args.purpose, args.orderId);
     const routeTransfer = Boolean(args.partner?.accountId && isRouteEnabled());
-    const partnerShare = routeTransfer
-      ? partnerShareOf({ subtotal: args.totals.subtotal, delivery: args.delivery?.amount ?? 0, deliveryByShop: Boolean(args.delivery?.byShop) })
-      : undefined;
+    const discountPaise = args.discount?.amountPaise ?? 0;
+    const { partnerShare, platformShare } = sharesWithDiscount({
+      subtotal: args.totals.subtotal,
+      discount: discountPaise,
+      delivery: args.delivery?.amount ?? 0,
+      deliveryByShop: Boolean(args.delivery?.byShop),
+      creatorShare: args.creatorShare,
+      routed: routeTransfer,
+    });
     return Payment.create({
       referenceId,
       purpose: args.purpose,
@@ -104,8 +121,13 @@ export const newPaymentAttempt = {
         ...args.totals,
         partnerShare,
         creatorShare: args.creatorShare,
-        platformShare: args.totals.subtotal - (partnerShare ?? 0) - (args.creatorShare ?? 0),
+        platformShare,
+        ...(discountPaise ? { discount: discountPaise } : {}),
       },
+      ...(args.discount && discountPaise ? { discount: args.discount } : {}),
+      ...(args.guest
+        ? { guest: true, guestContact: { name: args.guest.name, phone: args.guest.phone, email: args.guest.email }, guestTokenHash: args.guest.tokenHash }
+        : {}),
       partnerId: args.partner?.id,
       partnerAccountId: routeTransfer ? args.partner?.accountId : undefined,
       razorpay: {},

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server';
-import { requireUser, isAdminSession } from '@/lib/authz';
+import { requireUser, isAdminSession, getCustomerUser, type SessionUser } from '@/lib/authz';
+import { guestTokenFrom, guestTokenMatches } from '@/lib/guest/token';
 import { withRequestLogger } from '@/lib/logger';
 import connectDB from '@/lib/mongodb';
 import Payment, { type IPayment } from '@/models/Payment';
@@ -20,8 +21,16 @@ const lastSync = new Map<string, number>();
  * status page updates even if the webhook is delayed.
  */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ ref: string }> }) {
-  const user = await requireUser(request);
-  if (user instanceof NextResponse) return user;
+  // Guests: the private order link token (x-guest-token header) instead of a session
+  const guestToken = guestTokenFrom(request);
+  let user: SessionUser | null;
+  if (guestToken) {
+    user = await getCustomerUser(request);
+  } else {
+    const required = await requireUser(request);
+    if (required instanceof NextResponse) return required;
+    user = required;
+  }
   const { ref } = await params;
   if (!/^[A-Za-z0-9_-]{4,40}$/.test(ref)) return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
   const log = withRequestLogger(request, { referenceId: ref });
@@ -29,7 +38,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   await connectDB();
   let p = await Payment.findOne({ referenceId: ref }).lean<IPayment | null>();
   const admin = isAdminSession(user);
-  if (!p || (!admin && p.userEmail !== user.email)) {
+  const viaToken = Boolean(p && guestToken && p.guest && guestTokenMatches(guestToken, p.guestTokenHash));
+  if (!p || (!viaToken && !admin && p.userEmail !== user?.email)) {
     return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
   }
 
@@ -96,6 +106,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       paymentUrl: linkUsable ? p.razorpay.shortUrl : undefined,
       fulfilled: Boolean(p.fulfilment?.completedAt),
       chatConversationId,
+      guest: Boolean(p.guest),
+      discount: p.discount?.amountPaise ? { kind: p.discount.kind, amountPaise: p.discount.amountPaise, percent: p.discount.percent } : undefined,
       needsReview: admin ? p.needsReview : undefined,
     },
   });

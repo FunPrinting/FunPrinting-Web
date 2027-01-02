@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { AlertTriangle, Building2, CreditCard, Download, ExternalLink, FileText, Loader2, Package, RefreshCw, Truck, X } from 'lucide-react';
@@ -9,6 +9,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { startOrderPayment } from '@/lib/payments/client';
 import { ACTIVE_STATUSES } from '@/lib/orderStatus';
 import { OrderProgress, StatusBadge } from '@/components/orders/OrderStatus';
+import { DeviceGuestOrders } from '@/components/orders/DeviceGuestOrders';
+import { forgetGuestOrders, getGuestOrders } from '@/lib/guest/deviceOrders';
 import { cn } from '@/lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -184,14 +186,28 @@ export default function MyOrdersPage() {
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [cancelling, setCancelling] = useState(false);
 
+  // Signed out with guest orders on this device: show them; otherwise sign in
+  const [hasDeviceOrders, setHasDeviceOrders] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) router.push('/auth/signin?callbackUrl=/my-orders');
-  }, [authLoading, isAuthenticated, router]);
+    setHasDeviceOrders(getGuestOrders().length > 0);
+  }, []);
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated && hasDeviceOrders === false) router.push('/auth/signin?callbackUrl=/my-orders');
+  }, [authLoading, isAuthenticated, router, hasDeviceOrders]);
 
+  const claimed = useRef(false);
   const load = useCallback(async () => {
     if (!user?.email) return;
     setLoading(true);
     try {
+      // Once after sign-in: attach guest orders kept on this device (and by verified email)
+      if (!claimed.current) {
+        claimed.current = true;
+        const tokens = getGuestOrders().map(({ id, token }) => ({ id, token }));
+        const res = await fetch('/api/orders/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokens }) }).catch(() => null);
+        const result = res ? await res.json().catch(() => null) : null;
+        if (result?.success && Array.isArray(result.claimed)) forgetGuestOrders(result.claimed);
+      }
       const data = await (await fetch(`/api/orders?email=${encodeURIComponent(user.email)}`)).json();
       if (data.success) setOrders(data.orders);
       else toast.error(data.error || 'Could not load your orders');
@@ -243,6 +259,23 @@ export default function MyOrdersPage() {
     }
   };
 
+  if (!authLoading && !isAuthenticated && hasDeviceOrders) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-6 px-4 py-10 sm:px-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-semibold">My orders</h1>
+            <p className="mt-1 text-muted-foreground">You’re not signed in. Orders you placed on this device are below.</p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" asChild><Link href="/auth/signin?callbackUrl=/my-orders">Sign in</Link></Button>
+            <Button asChild><Link href="/order">New order</Link></Button>
+          </div>
+        </div>
+        <DeviceGuestOrders />
+      </div>
+    );
+  }
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4">

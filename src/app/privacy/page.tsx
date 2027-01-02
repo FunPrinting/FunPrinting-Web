@@ -38,6 +38,7 @@ export default function PrivacyPage() {
         <p>We share information only as needed to deliver your order:</p>
         <ul>
           <li><strong>The print shop you choose</strong> sees your files, print options, name and phone number, and your address if the shop delivers.</li>
+          <li><strong>Orders without an account (guest checkout)</strong>: the shop sees the name and phone number you give so it can hand the order to you at pickup. Your email, if you give one, is used only for the receipt. A private link to the order is kept on your device; if you later sign in with the same verified email, or on the same device, the order is added to your account.</li>
           <li><strong>Couriers</strong> (through Shiprocket and its courier partners) receive the recipient’s name, phone number and address for courier deliveries.</li>
           <li><strong>Razorpay</strong> processes payments and refunds.</li>
           <li><strong>Cloudinary</strong> and our other storage providers store uploaded files.</li>

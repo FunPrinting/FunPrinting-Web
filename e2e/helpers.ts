@@ -165,7 +165,32 @@ export const SHOP_PRODUCTS = [
  * The APIs /order calls besides the session: profile, shop list, shop catalogue, slots,
  * delivery options, COD eligibility and the upload.
  */
-export async function stubOrderPage(page: Page, { phone = '9876543210', partners = [SHOP] as unknown[], cod = false }: { phone?: string; partners?: unknown[]; cod?: boolean } = {}) {
+/**
+ * GET /api/checkout/quote with the server's rules (src/lib/payments/discount.ts): 3% fee;
+ * first-order discount 10% of the printing, capped at ₹30. `eligible` is what the server
+ * would say for the caller ('if_new' when signed out).
+ */
+export async function stubCheckoutQuote(page: Page, eligible: boolean | 'if_new' = 'if_new') {
+  return api(page, '**/api/checkout/quote?**', (req) => {
+    const q = new URL(req.url()).searchParams;
+    const printing = Number(q.get('printing') || 0);
+    const delivery = Number(q.get('delivery') || 0);
+    const subtotal = printing + delivery;
+    const raw = Math.round(printing * 0.1);
+    const discountPaise = eligible === false || q.get('paymentMethod') === 'cod' ? 0 : Math.min(raw, 3000);
+    const fee = (n: number) => Math.round(n * 0.03);
+    const s = subtotal - discountPaise;
+    return {
+      success: true,
+      guest: { subtotal, fee: fee(subtotal), total: subtotal + fee(subtotal) },
+      signedIn: { subtotal: s, fee: fee(s), total: s + fee(s), discountPaise, percent: 10, capped: raw > 3000, eligible: q.get('paymentMethod') === 'cod' ? false : eligible },
+      signedInUser: eligible !== 'if_new',
+    };
+  });
+}
+export async function stubOrderPage(page: Page, { phone = '9876543210', partners = [SHOP] as unknown[], cod = false, quote = 'if_new' }: { phone?: string; partners?: unknown[]; cod?: boolean; quote?: boolean | 'if_new' } = {}) {
+  await stubCheckoutQuote(page, quote);
+  await api(page, '**/api/guest/session', { success: true });
   await api(page, '**/api/user/profile', { success: true, profile: { name: CUSTOMER.name, email: CUSTOMER.email, phone } });
   await api(page, '**/api/partners/nearby?**', { success: true, partners, pagination: { totalPages: 1 } });
   await api(page, '**/api/partners/*/catalog', { success: true, products: SHOP_PRODUCTS });

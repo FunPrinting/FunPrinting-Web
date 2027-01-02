@@ -286,6 +286,11 @@ export function PartnerOrdersView({ orders, setOrders, reload, loading }: { orde
                             {new Date(`${o.deliveryOption.scheduledSlot.date}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })} · {o.deliveryOption.scheduledSlot.label}
                           </span>
                         ) : null}
+                        {o.guestPickup ? (
+                          <span className="mt-0.5 block text-xs text-muted-foreground" title={o.guestPickup.hint}>
+                            Guest: {o.guestPickup.name} · {o.guestPickup.phone} · pickup code <span className="font-mono font-semibold text-foreground">{o.guestPickup.code}</span> (or check the name)
+                          </span>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         <span>{o.paymentMethod === 'cod' ? rupees(o.amount) : rupees(orderPartnerShare(o))}</span>

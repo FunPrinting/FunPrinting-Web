@@ -39,8 +39,32 @@ All amounts are integer **paise**.
 | Mixed colour | pages marked colour are colour; **every other page is B&W** |
 | Delivery | `src/lib/delivery/rates.ts` (Shiprocket, or ₹26 per 500 g estimate), same function as `/api/delivery/rate` |
 | Processing fee | 3% of the subtotal, shown to the customer |
-| Partner share | 90% of the subtotal as a Route transfer, `on_hold` until the partner marks the job printed (only with `RAZORPAY_ROUTE_ENABLED=1`) |
+| First-order discount | signed-in first paid order: 10% of the printing, max ₹30, platform-funded (see below) |
+| Partner share | 90% of the subtotal (before any discount) as a Route transfer, `on_hold` until the partner marks the job printed (only with `RAZORPAY_ROUTE_ENABLED=1`) |
 | Template | template price + 3%; creator gets (100 − commission)% of the price |
+
+## Guest checkout
+
+Paying online does not need an account. `POST /api/checkout` signed out takes the same body with `guest: { name, phone, email? }` instead of `customerInfo` (name 2–80 characters; Indian mobile, 10 digits starting 6–9, `+91`/spaces accepted; no OTP). Guests are rate limited by IP (`orderCreationRateLimit`).
+
+- **Cash on Pickup, order chat, paid and saved templates need sign-in.** A guest `paymentMethod: 'cod'` gets 401 `sign_in_required`.
+- **Uploads**: signed-out uploads (`/api/upload-file`) get receipts for this browser's guest id (httpOnly cookie `fp_guest`, set by `POST /api/guest/session`). A signed-in checkout also accepts this browser's guest receipts, so files added before signing in still count.
+- **Stored**: `Order.guest: true`, `Order.guestAccess { name, phone, email, tokenHash, pickupCode }`, `contactEmail`; `Payment.guest`, `guestContact`, `guestTokenHash`. The owner email is a non-mailbox address (`guest-…@guest.funprinting.invalid`), so no account matches a guest order by email until it is linked.
+- **Private link**: 32 random bytes (base64url) returned once as `guestToken` / `guestOrderUrl` = `/orders/<id>?t=<token>`; only its SHA-256 is stored. `GET /api/orders/[id]` and `GET /api/payments/[ref]` accept it in `x-guest-token` (or `?t=`), compared in constant time; a wrong token is 404. The order page moves the token from the address bar into `localStorage` (`fp.guestOrders`, max 20: `{ id, token, createdAt }`). A double click returns the same order with a fresh token.
+- **After paying** the status page finds the token on the device and goes to the private link (status and the 4-digit pickup code). If an email was given, the receipt email has the link and the pickup code: the token is kept sealed (AES-256-GCM, key from `NEXTAUTH_SECRET`) only until that email is sent.
+- **Shop**: the partner order view has `guestPickup { name, phone, code, hint }`; the shop checks the pickup code first, the name as a backup. The guest's email and the token hash never go to the shop.
+- **Linking later**: on sign-in (NextAuth `jwt`) and on `/my-orders`, guest orders whose email equals the account's **verified** email are attached (`userId`, owner email). Phones are not verified, so they are never used for linking. `/my-orders` also posts the device's tokens once: `POST /api/orders/claim { tokens: [{ id, token }] }` → `{ claimed: [orderId] }` (idempotent).
+
+## First-order sign-in discount
+
+Offered on the web order page (`POST /api/checkout` signed in); not for COD, templates or chat orders. Eligible: a verified email (email code or Google), no earlier paid order (paid, completed or refunded all count), the account's phone (if any) not used for a discounted order, no earlier claim.
+
+- **Amount**: `percent = 100 − PARTNER_SHARE_PERCENT` (10%) of the **printing** subtotal (delivery excluded), rounded to paise, capped at **₹30**, and clamped so the platform share is never negative. The fee is 3% of the discounted subtotal. The partner share stays on the full printing amount, so the platform pays for the discount.
+- **Example**: ₹100 printing, pickup → discount ₹10 → subtotal ₹90 → fee ₹2.70 → **₹92.70** (guest: ₹103.00). Shop share ₹90 (unchanged), platform share ₹0. ₹500 printing → ₹30 (cap) → ₹470 + ₹14.10 = ₹484.10.
+- **Once only**: a conditional update of `User.firstOrderDiscount` (`claimedAt` must not exist) at checkout, so parallel checkouts can't both get it. Released when the link expires or is cancelled unpaid, link creation fails, or the order is cancelled; kept after payment (`paidAt`) and after a refund. A retry from My orders after a release takes it again if still free, or charges full price.
+- **Recorded**: `Payment.discount` / `Order.discount { kind: 'first_order', amountPaise, percent }`, `Payment.amounts.discount`, `Order.pricing.discount` (rupees). `orderPartnerShare()` adds the discount back.
+- **Quote**: `GET /api/checkout/quote?printing=<paise>&delivery=<paise>&deliveryByShop=0|1&paymentMethod=online|cod` → `{ guest: { subtotal, fee, total }, signedIn: { subtotal, fee, total, discountPaise, percent, capped, eligible: true | false | 'if_new', reason? }, signedInUser }`. Informational; checkout always recomputes and the client never sends a discount.
+- **Badge** (`discountBadge`): "10% off" while the saving is under ₹10, else "Save ₹x"; "Save ₹30" when capped.
 
 ## Paid templates
 
