@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Loader2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { priceLabel } from '@/lib/templates';
+import { categoryLabel, priceLabel } from '@/lib/templates';
 import { PageHeader } from '@/components/admin/PageHeader';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 interface Row {
   id: string;
   name: string;
+  category: string;
   fields: number;
   isPublic: boolean;
   isPaid: boolean;
@@ -115,7 +116,7 @@ export default function AdminTemplatesPage() {
                 <TableRow key={r.id}>
                   <TableCell>
                     <Link href={`/templates/fill/${r.id}`} className="font-medium hover:underline">{r.name}</Link>
-                    <p className="text-xs text-muted-foreground">{new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                    <p className="text-xs text-muted-foreground">{categoryLabel(r.category)} · {new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
                   </TableCell>
                   <TableCell>
                     <p className="text-sm">{r.ownerName || '—'}</p>

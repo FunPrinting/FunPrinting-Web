@@ -14,8 +14,7 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_RELEASE: (process.env.VERCEL_GIT_COMMIT_SHA || process.env.APP_RELEASE || '').slice(0, 12),
   },
   // Packages that must run as plain Node modules on the server
-  // @napi-rs/canvas is a native addon; pdf.js loads its worker module at runtime (template previews)
-  serverExternalPackages: ['mongoose', 'pino', '@napi-rs/canvas', 'pdfjs-dist'],
+  serverExternalPackages: ['mongoose', 'pino'],
   // Non-Turbopack builds: keep Node built-ins out of client bundles
   webpack: (config, { isServer }) => {
     if (!isServer) {
@@ -34,8 +33,6 @@ const nextConfig: NextConfig = {
       { source: '/dashboard', destination: '/my-orders', permanent: true },
       // Order sheets printed before the order page took over handover checks
       { source: '/verify-order/:id', destination: '/orders/:id', permanent: true },
-      // Creator payout details moved to the Payouts card on My templates (masked, Razorpay Route)
-      { source: '/payout-settings', destination: '/my-templates#payouts', permanent: false },
     ];
   },
   async headers() {

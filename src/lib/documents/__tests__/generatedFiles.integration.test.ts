@@ -70,7 +70,6 @@ describe('recording generated files', () => {
   });
   it('deletes the render converter input as soon as the conversion ends, even when it fails', async () => {
     vi.stubEnv('DOCX_TO_PDF_PROVIDERS', 'render');
-    vi.stubEnv('DOCX_TO_PDF_ALLOW_EXTERNAL', '1');
     await docxToPdf(Buffer.from('docx'));
     expect(store.files.size).toBe(0);
     expect(store.deleted[0][0]).toMatch(/conversion-input\//);
@@ -82,7 +81,6 @@ describe('recording generated files', () => {
   });
   it('keeps a 1 hour record of the converter input when deleting it right away fails', async () => {
     vi.stubEnv('DOCX_TO_PDF_PROVIDERS', 'render');
-    vi.stubEnv('DOCX_TO_PDF_ALLOW_EXTERNAL', '1');
     store.failDelete.add(`https://pub.r2.dev/conversion-input/document_${store.seq + 1}`);
     await docxToPdf(Buffer.from('docx'));
     const rec = await GeneratedFile.findOne({ kind: 'conversion_input' }).lean();

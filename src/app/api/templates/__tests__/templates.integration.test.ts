@@ -121,12 +121,6 @@ describe('GET /api/templates/[id]', () => {
 });
 
 describe('POST /api/templates/create', () => {
-  it('creates a template without a category (categories are no longer asked for)', async () => {
-    const { res, data } = await create({ category: undefined });
-    expect(res.status).toBe(200);
-    const t = await DynamicTemplate.findOne({ id: data.templateId }).lean<{ category?: string }>();
-    expect(t?.category).toBeUndefined();
-  });
   it('rejects a paid price below ₹1 (it rounds to 0 paise and cannot be charged)', async () => {
     const { res } = await create({ isPaid: true, price: 0.004 });
     expect(res.status).toBe(400);

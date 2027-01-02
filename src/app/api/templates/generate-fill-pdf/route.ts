@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
-import { DocxFileError } from '@/lib/docxProcessor';
-import { FieldValidationError, fillTemplateDocx } from '@/lib/templateEngines/fill';
+import { fillDocxTemplate } from '@/lib/docxProcessor';
 import { uploadGeneratedFile } from '@/lib/documents/generatedFiles';
 import { jobStore, JobStoreError } from '@/lib/jobStore';
 import { generationRateLimit, getClientIdentifier, checkRateLimit } from '@/lib/ratelimit';
@@ -12,7 +11,6 @@ import { withRequestLogger, logger } from '@/lib/logger';
 import { docxToPdf, ConversionError } from '@/lib/documents/convert';
 import { FileFetchError } from '@/lib/documents/fileUrls';
 import { formDataTooLarge, loadTemplateDocx, TemplateError } from '@/lib/documents/templates';
-import { recordTemplateUse } from '@/lib/templates/uses';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -65,9 +63,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'templateId and formData are required' }, { status: 400 });
     }
 
-    // A purchase gets the version it was bought at; everyone else the current one
-    const { template, docx, engine, fields } = await loadTemplateDocx(templateId, access.paid ? access.versionN : null);
-    const filled = await fillTemplateDocx({ docx, engine, fields, formData });
+    const { template, docx } = await loadTemplateDocx(templateId);
+    const filled = await fillDocxTemplate(docx, formData);
     const jobId = uuidv4();
     // Filled documents hold personal details: deleted automatically (GeneratedFile, cleanup cron)
     const wordUrl = await uploadGeneratedFile(filled, `filled-documents/${jobId}`, DOCX_MIME, { kind: 'filled', userId: user.id });
@@ -76,16 +73,7 @@ export async function POST(request: NextRequest) {
 
     // after() keeps the function alive until the conversion finishes
     after(() => convertInBackground(jobId, user.id, filled, wordUrl, createdAt));
-    // The buyer has their document: the creator's held Route share can go (docs/PAYOUTS.md)
-    if (access.paid) {
-      const referenceId = access.referenceId;
-      after(async () => {
-        const { releaseCreatorTransfer } = await import('@/lib/payments/refunds');
-        await releaseCreatorTransfer(referenceId).catch((err) => logger.error({ err, referenceId }, 'creator transfer release failed'));
-      });
-    }
     log.info({ jobId, templateId }, 'template document generated');
-    if (!access.paid) await recordTemplateUse(templateId, user); // free uses: review eligibility and search ranking (never throws)
 
     return NextResponse.json({
       success: true,
@@ -98,10 +86,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // A failed attempt must not use up one of the buyer's generations
     if (counted) await releaseTemplateGeneration(counted).catch((err) => log.error({ err }, 'could not release template generation'));
-    if (error instanceof FieldValidationError) {
-      return NextResponse.json({ success: false, error: error.message, problems: error.problems }, { status: 400 });
-    }
-    if (error instanceof DocxFileError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     if (error instanceof TemplateError || error instanceof FileFetchError) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     }

@@ -139,18 +139,6 @@ export function releaseTransfer(transferId: string): Promise<TransferEntity> {
   return call('Release transfer', () => getRazorpay().transfers.edit(transferId, { on_hold: 0 } as never) as unknown as Promise<TransferEntity>);
 }
 
-export interface ReversalEntity {
-  id: string;
-  transfer_id: string;
-  amount: number;
-}
-/**
- * Takes part (or all) of a Route transfer back from the linked account
- * (POST /v1/transfers/:id/reversals). Used for the creator share when a template sale is refunded.
- */
-export function reverseTransfer(transferId: string, amountPaise: number, notes?: Record<string, string>): Promise<ReversalEntity> {
-  return call('Reverse transfer', () => getRazorpay().transfers.reverse(transferId, { amount: amountPaise, ...(notes ? { notes } : {}) } as never) as unknown as Promise<ReversalEntity>);
-}
 export interface RefundEntity {
   id: string;
   amount: number;

@@ -92,8 +92,6 @@ export const newPaymentAttempt = {
     templateId?: string;
     template?: IPayment['template'];
     creatorShare?: number;
-    /** Creator's Route linked account: the creator share goes to it as a held transfer. */
-    creatorAccountId?: string;
     /** Platform discount already taken off totals.subtotal; the partner share is on the full amount. */
     discount?: OrderDiscount;
     guest?: { name: string; phone: string; email?: string; tokenHash: string };
@@ -132,7 +130,6 @@ export const newPaymentAttempt = {
         : {}),
       partnerId: args.partner?.id,
       partnerAccountId: routeTransfer ? args.partner?.accountId : undefined,
-      creatorAccountId: args.creatorAccountId && args.creatorShare && isRouteEnabled() ? args.creatorAccountId : undefined,
       razorpay: {},
       expiresAt: new Date(Date.now() + LINK_TTL_MINUTES * 60_000),
       fulfilment: { attempts: 0 },
@@ -143,9 +140,7 @@ export const newPaymentAttempt = {
 
 /**
  * Creates the Razorpay Payment Link for a Payment record. Partner share is sent as a
- * Route transfer held until the job is printed (released by releasePartnerTransfer);
- * a template creator's share is held until the document is generated
- * (releaseCreatorTransfer).
+ * Route transfer held until the job is printed (released by releasePartnerTransfer).
  */
 export async function createLinkForPayment(
   payment: InstanceType<typeof Payment>,
@@ -156,28 +151,19 @@ export async function createLinkForPayment(
     onFailure?: () => Promise<void>;
   }
 ): Promise<CheckoutResult> {
-  const list: RouteTransfer[] = [];
-  if (payment.partnerAccountId && payment.amounts.partnerShare) {
-    list.push({
-      account: payment.partnerAccountId,
-      amount: payment.amounts.partnerShare,
-      currency: 'INR',
-      notes: { orderId: payment.orderId ?? '', referenceId: payment.referenceId },
-      linked_account_notes: ['orderId'],
-      on_hold: true,
-    });
-  }
-  if (payment.creatorAccountId && payment.amounts.creatorShare) {
-    list.push({
-      account: payment.creatorAccountId,
-      amount: payment.amounts.creatorShare,
-      currency: 'INR',
-      notes: { templateId: payment.templateId ?? '', referenceId: payment.referenceId },
-      linked_account_notes: ['templateId'],
-      on_hold: true,
-    });
-  }
-  const transfers: RouteTransfer[] | undefined = list.length ? list : undefined;
+  const transfers: RouteTransfer[] | undefined =
+    payment.partnerAccountId && payment.amounts.partnerShare
+      ? [
+          {
+            account: payment.partnerAccountId,
+            amount: payment.amounts.partnerShare,
+            currency: 'INR',
+            notes: { orderId: payment.orderId ?? '', referenceId: payment.referenceId },
+            linked_account_notes: ['orderId'],
+            on_hold: true,
+          },
+        ]
+      : undefined;
 
   try {
     const link = await createPaymentLink({

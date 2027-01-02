@@ -6,12 +6,7 @@ import { getCustomerUser } from '@/lib/authz';
 import { getCurrentUser, canViewTemplate, canEditTemplate, canDeleteTemplate, isAdminUser } from '@/lib/templateAuth';
 import { generateFormSchema } from '@/lib/docxProcessor';
 import { TEMPLATE_CATEGORIES } from '@/lib/templates';
-import { engineSchema, formSchemaSchema, placeholdersSchema, TEMPLATE_MAX_BYTES, templateFieldsSchema } from '@/lib/documents/templates';
-import { fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
-import { DocxFileError } from '@/lib/docxProcessor';
-import { extractFields, TemplateSyntaxError } from '@/lib/templateEngines';
-import { fieldsOf, formSchemaOf, mergeFields, type TemplateField } from '@/lib/templateFields';
-import { currentState, deleteVersions, listVersions, recordNextVersion } from '@/lib/templateVersions';
+import { formSchemaSchema, placeholdersSchema } from '@/lib/documents/templates';
 
 // GET: Get template details (if public or owned by user)
 export async function GET(
@@ -69,13 +64,7 @@ export async function GET(
         ...(canEdit ? { pdfUrl: template.pdfUrl, wordUrl: template.wordUrl, createdByEmail: template.createdByEmail } : {}),
         placeholders: template.placeholders,
         formSchema,
-        engine: template.engine === 'docxtemplater' ? 'docxtemplater' : 'classic',
-        fields: fieldsOf(template),
-        currentVersion: template.currentVersion ?? 1,
-        ...(canEdit ? { versions: await listVersions(template) } : {}),
         isPublic: template.isPublic,
-        // Watermarked page-1 image (public: it is not the product)
-        previewUrl: template.previewUrl || null,
         createdByType: template.createdByType,
         createdByName: template.createdByName,
         isPaid: template.isPaid || false,
@@ -135,7 +124,7 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { name, description, category, placeholders, formSchema, isPublic, isPaid, price, allowFreeDownload, engine, fields } = body;
+    const { name, description, category, placeholders, formSchema, isPublic, isPaid, price, allowFreeDownload } = body;
 
 
     await connectDB();
@@ -163,36 +152,6 @@ export async function PUT(
     const parsedFormSchema = formSchema === undefined ? null : formSchemaSchema.safeParse(formSchema);
     if ((parsedPlaceholders && !parsedPlaceholders.success) || (parsedFormSchema && !parsedFormSchema.success)) {
       return NextResponse.json({ success: false, error: 'The fields are not in the expected format.' }, { status: 400 });
-    }
-    const parsedEngine = engine === undefined ? null : engineSchema.safeParse(engine);
-    if (parsedEngine && !parsedEngine.success) {
-      return NextResponse.json({ success: false, error: 'Choose Standard or Advanced.' }, { status: 400 });
-    }
-    const parsedFields = fields === undefined ? null : templateFieldsSchema.safeParse(fields);
-    if (parsedFields && !parsedFields.success) {
-      return NextResponse.json({ success: false, error: `The fields are not in the expected format: ${parsedFields.error.issues[0]?.message ?? ''}`.trim() }, { status: 400 });
-    }
-    // The file, engine and fields make a version (purchases stay on the version they bought)
-    const before = currentState(template);
-    const nextEngine = parsedEngine?.data ?? before.engine;
-    let nextFields: TemplateField[] | undefined = parsedFields?.data;
-    if (!nextFields && (parsedPlaceholders || parsedFormSchema)) {
-      nextFields = mergeFields(fieldsOf({ formSchema: parsedFormSchema?.data, placeholders: parsedPlaceholders?.data }), before.fields);
-    }
-    if (nextEngine !== before.engine) {
-      // The stored file must work with the new engine
-      if (!template.wordUrl) return NextResponse.json({ success: false, error: 'This template has no Word file.' }, { status: 400 });
-      try {
-        const { buffer } = await fetchTrustedFile(template.wordUrl, { maxBytes: TEMPLATE_MAX_BYTES });
-        const found = await extractFields(nextEngine, buffer);
-        if (!parsedFields) nextFields = mergeFields(found, before.fields);
-      } catch (error) {
-        if (error instanceof TemplateSyntaxError) {
-          return NextResponse.json({ success: false, error: `The Word file doesn't work with the ${nextEngine === 'docxtemplater' ? 'Advanced' : 'Standard'} engine. ${error.message}`, problems: error.problems }, { status: 400 });
-        }
-        if (error instanceof DocxFileError || error instanceof FileFetchError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
-        throw error;
-      }
     }
     // Price rules apply only when the request changes the price or paid flag,
     // so an admin can still toggle visibility on an old template with odd data
@@ -224,18 +183,6 @@ export async function PUT(
     if (category !== undefined) template.category = category;
     if (parsedPlaceholders?.success) template.placeholders = parsedPlaceholders.data;
     if (parsedFormSchema?.success) template.formSchema = parsedFormSchema.data;
-    const fieldsChanged = nextFields !== undefined && JSON.stringify(nextFields) !== JSON.stringify(before.fields);
-    if (nextEngine !== before.engine || fieldsChanged) {
-      const f = nextFields ?? before.fields;
-      template.engine = nextEngine;
-      template.fields = f;
-      template.placeholders = f.map((x) => x.name);
-      if (!parsedFormSchema) template.formSchema = formSchemaOf(f);
-      template.markModified('fields');
-      template.markModified('placeholders');
-      template.markModified('formSchema');
-      await recordNextVersion(template, before);
-    }
     if (isPublic !== undefined) template.isPublic = !!isPublic;
     if (changesMoney) {
       template.isPaid = nextPaid;
@@ -256,9 +203,6 @@ export async function PUT(
         category: template.category,
         placeholders: template.placeholders,
         formSchema: template.formSchema,
-        engine: template.engine ?? 'classic',
-        fields: fieldsOf(template),
-        currentVersion: template.currentVersion ?? 1,
         updatedAt: template.updatedAt
       }
     });
@@ -321,7 +265,6 @@ export async function DELETE(
     }
 
     await DynamicTemplate.deleteOne({ id });
-    await deleteVersions(id);
 
     return NextResponse.json({
       success: true,

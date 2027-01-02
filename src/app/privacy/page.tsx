@@ -42,7 +42,6 @@ export default function PrivacyPage() {
           <li><strong>Couriers</strong> (through Shiprocket and its courier partners) receive the recipient’s name, phone number and address for courier deliveries.</li>
           <li><strong>Razorpay</strong> processes payments and refunds.</li>
           <li><strong>Cloudinary</strong> and our other storage providers store uploaded files.</li>
-          <li><strong>Document conversion:</strong> Word files (uploads and documents made from templates) are turned into PDF on our own conversion server, not by an outside conversion service. The file is processed in memory and not kept there.</li>
           <li><strong>Google</strong> provides sign-in and advertising (see below).</li>
           <li><strong>Email services</strong> send you order emails and invoices.</li>
           <li><strong>Authorities</strong>, where the law requires it.</li>

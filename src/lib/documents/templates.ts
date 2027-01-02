@@ -3,12 +3,6 @@ import { z } from 'zod';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import { fetchTrustedFile } from './fileUrls';
-import { stateOfVersion } from '@/lib/templateVersions';
-import { TEMPLATE_ENGINES, templateFieldsSchema } from '@/lib/templateFields';
-
-export { templateFieldsSchema };
-/** 'classic' (Standard) or 'docxtemplater' (Advanced). */
-export const engineSchema = z.enum(TEMPLATE_ENGINES as ['classic', 'docxtemplater']);
 
 export const TEMPLATE_MAX_BYTES = 20 * 1024 * 1024;
 /** Same cap as a paid template checkout (src/lib/payments/templateCheckout.ts). */
@@ -33,28 +27,15 @@ export class TemplateError extends Error {
   }
 }
 
-/**
- * The template and its Word file, read from the database and our storage, at version
- * `versionN` (a paid purchase's version) or the current one. Returns that version's engine and fields.
- */
-export async function loadTemplateDocx(templateId: unknown, versionN?: number | null) {
+/** The template and its Word file, read from the database and our storage. */
+export async function loadTemplateDocx(templateId: unknown) {
   if (typeof templateId !== 'string' || !templateId || templateId.length > 100) throw new TemplateError('templateId is required');
   await connectDB();
-  const template = await DynamicTemplate.findOne({ id: templateId }).lean<{
-    id: string;
-    name: string;
-    wordUrl?: string;
-    engine?: string;
-    fields?: unknown;
-    formSchema?: unknown;
-    placeholders?: unknown;
-    currentVersion?: number;
-  }>();
+  const template = await DynamicTemplate.findOne({ id: templateId }).lean<{ id: string; name: string; wordUrl?: string }>();
   if (!template) throw new TemplateError('Template not found', 404);
-  const version = await stateOfVersion(template, versionN);
-  if (!version.fileUrl) throw new TemplateError('This template has no Word file', 404);
-  const { buffer } = await fetchTrustedFile(version.fileUrl, { maxBytes: TEMPLATE_MAX_BYTES });
-  return { template, docx: buffer, engine: version.engine, fields: version.fields, versionN: version.n };
+  if (!template.wordUrl) throw new TemplateError('This template has no Word file', 404);
+  const { buffer } = await fetchTrustedFile(template.wordUrl, { maxBytes: TEMPLATE_MAX_BYTES });
+  return { template, docx: buffer };
 }
 
 /** A placeholder name as typed between {{ }}: a short, non-empty string without braces. */

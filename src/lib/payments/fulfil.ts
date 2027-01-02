@@ -246,25 +246,6 @@ async function createCreatorEarning(p: IPayment) {
   // Refunded (even partly) before this ran: the creator is not paid for it, as in applyRefundProcessed
   if ((p.amountRefunded ?? 0) > 0) return;
   if (await CreatorEarning.exists({ razorpayPaymentId: p.razorpay.paymentId })) return;
-  // Route: the creator share left with the payment as a held transfer (links.ts)
-  let transfer: { id?: string; method?: 'upi' | 'bank'; destination?: string } | null = null;
-  if (p.creatorAccountId) {
-    transfer = {};
-    try {
-      const { fetchPaymentTransfers } = await import('@/lib/payments/razorpayApi');
-      transfer.id = p.razorpay.creatorTransferId || (await fetchPaymentTransfers(p.razorpay.paymentId!)).find((t) => t.recipient === p.creatorAccountId)?.id;
-    } catch (error) {
-      // The id is looked up again when the transfer is released
-      logger.warn({ err: error, referenceId: p.referenceId }, 'could not read the creator transfer id');
-    }
-    const { default: User } = await import('@/models/User');
-    const creator = await User.findById(creatorUserId).select('creatorPayout').lean<{ creatorPayout?: { method: 'upi' | 'bank_account'; display: string } } | null>().catch(() => null);
-    if (creator?.creatorPayout) {
-      transfer.method = creator.creatorPayout.method === 'upi' ? 'upi' : 'bank';
-      transfer.destination = creator.creatorPayout.display;
-    }
-    if (transfer.id) await Payment.updateOne({ _id: p._id }, { $set: { 'razorpay.creatorTransferId': transfer.id } });
-  }
   await CreatorEarning.create({
     creatorUserId,
     templateId: p.templateId,
@@ -272,12 +253,11 @@ async function createCreatorEarning(p: IPayment) {
     razorpayPaymentId: p.razorpay.paymentId,
     amount: paiseToRupees(p.amounts.creatorShare),
     platformShareAmount: paiseToRupees(p.amounts.platformShare ?? 0),
-    status: transfer ? 'transferred' : 'pending',
-    ...(transfer?.id ? { razorpayTransferId: transfer.id } : {}),
-    ...(transfer?.method ? { payoutMethod: transfer.method, payoutDestination: transfer.destination } : {}),
-    notes: transfer ? `Template purchase ${p.referenceId}; sent by Razorpay Route (held until the document is generated)` : `Template purchase ${p.referenceId}`,
+    status: 'pending',
+    notes: `Template purchase ${p.referenceId}`,
   });
 }
+
 // ---------------------------------------------------------------------------
 
 const PLANS: Record<IPayment['purpose'], Array<[Step, (p: IPayment) => Promise<void>]>> = {

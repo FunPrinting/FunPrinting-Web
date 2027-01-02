@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { Heart, Medal, Star } from 'lucide-react';
-import { priceLabel } from '@/lib/templates';
+import { Heart, Medal } from 'lucide-react';
+import { categoryLabel, priceLabel } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ export interface TemplateSummary {
   id: string;
   name: string;
   description: string;
+  category: string;
   isPublic: boolean;
   isPaid: boolean;
   price: number;
@@ -21,8 +22,6 @@ export interface TemplateSummary {
   purchaseCount: number;
   rank: number | null;
   isFavorite: boolean;
-  ratingAvg?: number;
-  ratingCount?: number;
 }
 
 const RANK = {
@@ -40,14 +39,10 @@ export function TemplateCard({ t, favouriteStyle, onToggleFavourite }: { t: Temp
         <div className="min-w-0 space-y-2">
           <CardTitle className="line-clamp-2 text-base">{t.name}</CardTitle>
           <div className="flex flex-wrap gap-1.5">
+            <Badge variant="secondary">{categoryLabel(t.category)}</Badge>
             <Badge variant={t.isPaid ? 'default' : 'outline'}>{priceLabel(t)}</Badge>
             {rank ? <Badge variant="outline" className="gap-1"><Medal className="size-3" style={{ color: rank.colour }} aria-hidden />{rank.label}</Badge> : null}
             {t.isMine && !t.isPublic ? <Badge variant="outline">Only you</Badge> : null}
-            {t.ratingCount ? (
-              <span className="inline-flex items-center gap-1 text-xs font-medium" aria-label={`Rated ${(t.ratingAvg ?? 0).toFixed(1)} out of 5 from ${t.ratingCount} ${t.ratingCount === 1 ? 'review' : 'reviews'}`}>
-                <Star className="size-3.5 fill-amber-500 text-amber-500" aria-hidden />{(t.ratingAvg ?? 0).toFixed(1)}<span className="text-muted-foreground">({t.ratingCount})</span>
-              </span>
-            ) : null}
           </div>
         </div>
         <Button variant="ghost" size="icon" className="-mr-2 -mt-1 shrink-0" onClick={() => onToggleFavourite(t)} aria-pressed={t.isFavorite} aria-label={t.isFavorite ? `Remove ${t.name} from favourites` : `Add ${t.name} to favourites`}>

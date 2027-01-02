@@ -5,19 +5,19 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
-import { ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Upload } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Download, FileText, Loader2, Plus, Upload, X } from 'lucide-react';
+import { TEMPLATE_CATEGORIES } from '@/lib/templates';
 import { downloadFile, safeFileName } from '@/lib/templates/download';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { EngineChoice } from '@/components/templates/EngineChoice';
-import { FieldEditor } from '@/components/templates/FieldEditor';
-import { emptyValues, FieldInput, type FieldValues } from '@/components/templates/FieldInputs';
-import { textField, type TemplateEngineName, type TemplateField } from '@/lib/templateFields';
+
 type Step = 'upload' | 'details' | 'done';
 
 function toBase64(file: File): Promise<string> {
@@ -36,16 +36,13 @@ export default function CreateTemplatePage() {
   const { status } = useSession();
   const picker = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>('upload');
-  const [busy, setBusy] = useState<'upload' | 'save' | 'sample' | 'engine' | null>(null);
+  const [busy, setBusy] = useState<'upload' | 'save' | 'sample' | null>(null);
   const [fileUrl, setFileUrl] = useState('');
   const [fileName, setFileName] = useState('');
-  const [fields, setFields] = useState<TemplateField[]>([]);
-  const [engine, setEngine] = useState<TemplateEngineName>('classic');
-  const [suggested, setSuggested] = useState<TemplateEngineName>('classic');
-  const [tagProblems, setTagProblems] = useState<string[]>([]);
-  const [sample, setSample] = useState<FieldValues>({});
+  const [fields, setFields] = useState<string[]>([]);
+  const [sample, setSample] = useState<Record<string, string>>({});
   const [newField, setNewField] = useState('');
-  const [form, setForm] = useState({ name: '', description: '', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
+  const [form, setForm] = useState({ name: '', description: '', category: 'lab-manual', isPublic: false, isPaid: false, price: '', allowFreeDownload: true });
   const [hasPayout, setHasPayout] = useState<boolean | null>(null);
   const [commission, setCommission] = useState(20);
   const [savedId, setSavedId] = useState('');
@@ -104,15 +101,12 @@ export default function CreateTemplatePage() {
 
       const ex = await fetch('/api/extract-placeholders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileUrl: uploadedUrl }) });
       const found = await ex.json().catch(() => ({}));
-      if (!ex.ok) throw new Error([found.error || 'We couldn’t read the placeholders in your document.'].join(' '));
-      const list: TemplateField[] = found.fields ?? (found.placeholders ?? []).map(textField);
+      if (!ex.ok) throw new Error(found.error || 'We couldn’t read the placeholders in your document.');
+      const list: string[] = found.placeholders ?? [];
       setFileUrl(uploadedUrl);
       setFileName(file.name);
-      setEngine(found.engine === 'docxtemplater' ? 'docxtemplater' : 'classic');
-      setSuggested(found.suggestedEngine === 'docxtemplater' ? 'docxtemplater' : 'classic');
-      setTagProblems([]);
       setFields(list);
-      setSample(emptyValues(list));
+      setSample(Object.fromEntries(list.map((p) => [p, ''])));
       setForm((f) => ({ ...f, name: f.name || file.name.replace(/\.docx$/i, '').replace(/[_-]+/g, ' ') }));
       setStep('details');
     } catch (e) {
@@ -123,51 +117,27 @@ export default function CreateTemplatePage() {
     }
   };
 
-  /** Reads the fields again for the other engine; a document whose tags don't fit it lists the problems. */
-  const switchEngine = async (next: TemplateEngineName) => {
-    if (next === engine) return;
-    setEngine(next);
-    setBusy('engine');
-    try {
-      const ex = await fetch('/api/extract-placeholders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileUrl, engine: next }) });
-      const found = await ex.json().catch(() => ({}));
-      if (!ex.ok) {
-        setTagProblems(found.problems?.length ? found.problems : [found.error || 'We couldn’t read your document with this option.']);
-        setFields([]);
-        return;
-      }
-      const list: TemplateField[] = found.fields ?? [];
-      setTagProblems([]);
-      setFields(list);
-      setSample(emptyValues(list));
-    } catch {
-      toast.error('We couldn’t read your document again. Please try again.');
-    } finally {
-      setBusy(null);
-    }
-  };
-  const removeField = (name: string) => {
-    setFields((all) => all.filter((x) => x.name !== name));
-    setSample((s) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== name)));
+  const removeField = (f: string) => {
+    setFields((all) => all.filter((x) => x !== f));
+    setSample((s) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== f)));
   };
   const addField = () => {
     const name = newField.trim();
     if (!FIELD_NAME.test(name)) return toast.error('Use letters, numbers, spaces, dots or dashes (up to 60 characters).');
-    if (fields.some((f) => f.name.toLowerCase() === name.toLowerCase())) return toast.error('That field is already in the list.');
-    setFields((all) => [...all, textField(name)]);
+    if (fields.includes(name)) return toast.error('That field is already in the list.');
+    setFields((all) => [...all, name]);
     setSample((s) => ({ ...s, [name]: '' }));
     setNewField('');
   };
 
   const price = Number(form.price) || 0;
   const earns = Math.floor((price * (100 - commission)) / 100 * 100) / 100;
-  const badDropdown = fields.find((f) => f.type === 'dropdown' && !f.options?.length);
-  const problem = tagProblems.length ? 'Fix the tags in your document, or choose the other option.' : badDropdown ? `Give “${badDropdown.label}” at least one choice.` : !form.name.trim() ? 'Give the template a name.' : !fields.length ? 'Add at least one field people can fill in.' : form.isPaid && price <= 0 ? 'Enter a price above ₹0, or turn off “Paid”.' : form.isPaid && !hasPayout ? 'Add your payout details before selling a template.' : '';
+  const problem = !form.name.trim() ? 'Give the template a name.' : !fields.length ? 'Add at least one field people can fill in.' : form.isPaid && price <= 0 ? 'Enter a price above ₹0, or turn off “Paid”.' : form.isPaid && !hasPayout ? 'Add your payout details before selling a template.' : '';
 
   const trySample = async () => {
     setBusy('sample');
     try {
-      const res = await fetch('/api/templates/download-filled', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileUrl, formData: sample, engine, fields }) });
+      const res = await fetch('/api/templates/download-filled', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileUrl, formData: sample, placeholders: fields }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success || !data.downloadUrl) throw new Error(data.error || 'We couldn’t make the sample.');
       await downloadFile(data.downloadUrl, `${safeFileName(form.name)}-sample.docx`);
@@ -188,11 +158,10 @@ export default function CreateTemplatePage() {
         body: JSON.stringify({
           templateName: form.name.trim(),
           description: form.description.trim(),
+          category: form.category,
           pdfUrl: fileUrl,
           wordContent: { paragraphs: [], tables: [] },
-          placeholders: fields.map((f) => f.name),
-          engine,
-          fields,
+          placeholders: fields,
           isPublic: form.isPublic,
           isPaid: form.isPaid,
           price,
@@ -228,7 +197,7 @@ export default function CreateTemplatePage() {
         <Card className="mt-6">
           <CardHeader>
             <CardTitle>Upload your Word document</CardTitle>
-            <CardDescription>Wherever someone should type something, write a placeholder in double curly brackets, for example <code className="rounded bg-muted px-1">{'{{Full Name}}'}</code> or <code className="rounded bg-muted px-1">{'{{Roll Number}}'}</code>. Each placeholder becomes a field in the form. For a list, wrap a table row in <code className="rounded bg-muted px-1">{'{{#Experiments}}…{{/Experiments}}'}</code>; for a part shown only on “yes”, use <code className="rounded bg-muted px-1">{'{{#Girls}}…{{/Girls}}'}</code>. For a photo, add a picture and set its alt text to <code className="rounded bg-muted px-1">{'{{Photo}}'}</code>.</CardDescription>
+            <CardDescription>Wherever someone should type something, write a placeholder in double curly brackets, for example <code className="rounded bg-muted px-1">{'{{Full Name}}'}</code> or <code className="rounded bg-muted px-1">{'{{Roll Number}}'}</code>. Each placeholder becomes a field in the form.</CardDescription>
           </CardHeader>
           <CardContent>
             <input ref={picker} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => upload(e.target.files?.[0])} />
@@ -252,25 +221,16 @@ export default function CreateTemplatePage() {
             <CardContent className="space-y-4">
               <div className="space-y-2"><Label htmlFor="t-name">Name</Label><Input id="t-name" maxLength={100} value={form.name} onChange={(e) => set('name', e.target.value)} required /></div>
               <div className="space-y-2"><Label htmlFor="t-desc">Description</Label><Textarea id="t-desc" rows={3} maxLength={500} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="What is it for? Who is it for?" /></div>
+              <div className="space-y-2">
+                <Label htmlFor="t-cat">Category</Label>
+                <Select value={form.category} onValueChange={(v) => set('category', v)}>
+                  <SelectTrigger id="t-cat" className="w-full sm:w-64"><SelectValue /></SelectTrigger>
+                  <SelectContent>{TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>How is it filled?</CardTitle>
-              <CardDescription>We picked the option that fits the tags in your document. Switching reads the fields again.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <EngineChoice value={engine} suggested={suggested} onChange={switchEngine} disabled={busy !== null} />
-              {busy === 'engine' ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden />Reading your document…</p> : null}
-              {tagProblems.length ? (
-                <Alert variant="destructive">
-                  <AlertTitle>Your document’s tags need fixing for this option</AlertTitle>
-                  <AlertDescription><ul className="list-disc pl-5">{tagProblems.map((p) => <li key={p}>{p}</li>)}</ul></AlertDescription>
-                </Alert>
-              ) : null}
-            </CardContent>
-          </Card>
           <Card>
             <CardHeader>
               <CardTitle>Fields</CardTitle>
@@ -280,7 +240,11 @@ export default function CreateTemplatePage() {
               {!fields.length ? (
                 <Alert><AlertTitle>No placeholders found</AlertTitle><AlertDescription>Add <code>{'{{Name}}'}</code>-style placeholders in Word and upload again, or add field names below.</AlertDescription></Alert>
               ) : (
-                <FieldEditor fields={fields} onChange={setFields} onRemove={removeField} />
+                <ul className="flex flex-wrap gap-2" aria-label="Fields">
+                  {fields.map((f) => (
+                    <li key={f}><Badge variant="secondary" className="gap-1 py-1 pl-2.5 pr-1 text-sm font-normal">{f}<button type="button" onClick={() => removeField(f)} className="grid size-5 place-items-center rounded-full hover:bg-foreground/10" aria-label={`Remove ${f}`}><X className="size-3" /></button></Badge></li>
+                  ))}
+                </ul>
               )}
               <div className="flex gap-2">
                 <Input value={newField} onChange={(e) => setNewField(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addField(); } }} placeholder="Add a field name" aria-label="New field name" className="max-w-xs" />
@@ -298,7 +262,7 @@ export default function CreateTemplatePage() {
               </CardHeader>
               <CardContent className="grid gap-4 sm:grid-cols-2">
                 {fields.map((f, i) => (
-                  <FieldInput key={f.name} field={f} id={`s-${i}`} value={sample[f.name] ?? emptyValues([f])[f.name]} onChange={(v) => setSample((s) => ({ ...s, [f.name]: v }))} />
+                  <div key={f} className="space-y-2"><Label htmlFor={`s-${i}`}>{f}</Label><Input id={`s-${i}`} value={sample[f] ?? ''} onChange={(e) => setSample((s) => ({ ...s, [f]: e.target.value }))} /></div>
                 ))}
               </CardContent>
               <CardFooter><Button variant="outline" onClick={trySample} disabled={busy !== null}>{busy === 'sample' ? <Loader2 className="animate-spin" /> : <Download />}Download a sample</Button></CardFooter>

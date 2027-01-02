@@ -57,14 +57,13 @@ export async function GET(request: NextRequest) {
       pendingEarnings: allEarnings
         .filter(e => e.status === 'pending')
         .reduce((sum, e) => sum + e.amount, 0),
-      // Route transfers count as paid (sent to the creator's payout account)
       paidEarnings: allEarnings
-        .filter(e => e.status === 'paid' || e.status === 'transferred')
+        .filter(e => e.status === 'paid')
         .reduce((sum, e) => sum + e.amount, 0),
       platformEarnings: allEarnings.reduce((sum, e) => sum + (e.platformShareAmount || 0), 0),
       totalCount: allEarnings.length,
       pendingCount: allEarnings.filter(e => e.status === 'pending').length,
-      paidCount: allEarnings.filter(e => e.status === 'paid' || e.status === 'transferred').length,
+      paidCount: allEarnings.filter(e => e.status === 'paid').length,
     };
     
     return NextResponse.json({

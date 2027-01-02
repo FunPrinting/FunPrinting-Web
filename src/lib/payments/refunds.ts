@@ -3,7 +3,7 @@ import connectDB from '@/lib/mongodb';
 import Payment, { type IPayment } from '@/models/Payment';
 import Order from '@/models/Order';
 import CreatorEarning from '@/models/CreatorEarning';
-import { refundPayment, releaseTransfer, fetchPaymentTransfers, reverseTransfer } from '@/lib/payments/razorpayApi';
+import { refundPayment, releaseTransfer, fetchPaymentTransfers } from '@/lib/payments/razorpayApi';
 import { logger } from '@/lib/logger';
 import { flagForReview } from '@/lib/payments/fulfil';
 import { paiseToRupees, rupeesToPaise } from '@/lib/payments/money';
@@ -18,8 +18,7 @@ export class RefundError extends Error {
 /**
  * Starts a refund through Razorpay. The money movement is confirmed later by the
  * `refund.processed` webhook (applyRefundProcessed). A held partner transfer is
- * reversed first so the partner share comes back; a template creator's transfer is
- * reversed pro rata (reverseCreatorShare).
+ * reversed first so the partner share comes back.
  */
 export async function startRefund(referenceId: string, opts: { amountPaise?: number; reason: string; actor: string }): Promise<{ refundId: string; amount: number }> {
   await connectDB();
@@ -44,8 +43,7 @@ export async function startRefund(referenceId: string, opts: { amountPaise?: num
 
   const reason = (opts?.reason || 'Order cancelled').slice(0, 200);
   const actor = (opts?.actor || 'system').slice(0, 100);
-  // The creator's Route share comes back first, pro rata (the partner one via reverse_all)
-  if (p.creatorAccountId && p.amounts.creatorShare) await reverseCreatorShare(p, amount, { reason, actor });
+
   const refund = await refundPayment(p.razorpay.paymentId, amount, {
     notes: { referenceId, reason, actor },
     reverseAll: Boolean(p.razorpay.transferId || p.partnerAccountId),
@@ -65,52 +63,6 @@ export async function startRefund(referenceId: string, opts: { amountPaise?: num
   }
 
   return { refundId: refund.id, amount };
-}
-
-/**
- * The creator share the creator keeps after refunds totalling `refundedPaise`: the same rule
- * as adjustCreatorEarning. Refunding the whole subtotal (or more) keeps nothing; a partial
- * refund keeps `share × (paid − refunded) / paid`.
- */
-export function creatorShareKept(p: Pick<IPayment, 'amounts' | 'amountPaid'>, refundedPaise: number): number {
-  const share = p.amounts.creatorShare ?? 0;
-  const paid = p.amountPaid ?? p.amounts.total;
-  if (!share || paid <= 0 || refundedPaise >= (p.amounts.subtotal ?? paid)) return 0;
-  return Math.round((share * Math.max(0, paid - refundedPaise)) / paid);
-}
-
-/**
- * Takes the refunded part of the creator's Route transfer back before the customer is
- * refunded (Razorpay transfer reversal). Works whether the transfer is still held or was
- * released. A failed reversal does not block the customer's refund: the payment is flagged
- * with the amount to recover from the creator.
- */
-async function reverseCreatorShare(p: IPayment, refundPaise: number, ctx: { reason: string; actor: string }) {
-  const share = p.amounts.creatorShare ?? 0;
-  const already = p.razorpay.creatorTransferReversed ?? 0;
-  const kept = creatorShareKept(p, (p.amountRefunded ?? 0) + refundPaise);
-  const reverse = share - already - kept;
-  if (reverse <= 0) return;
-  try {
-    let transferId = p.razorpay.creatorTransferId;
-    if (!transferId) {
-      transferId = (await fetchPaymentTransfers(p.razorpay.paymentId!)).find((t) => t.recipient === p.creatorAccountId)?.id;
-      if (!transferId) throw new Error('creator transfer not found on the payment');
-    }
-    const reversal = await reverseTransfer(transferId, reverse, { referenceId: p.referenceId, reason: ctx.reason });
-    await Payment.updateOne(
-      { _id: p._id },
-      {
-        $set: { 'razorpay.creatorTransferId': transferId },
-        $inc: { 'razorpay.creatorTransferReversed': reverse },
-        $push: { events: { at: new Date(), type: 'creator_transfer_reversed', source: 'admin', detail: `${reversal.id} ${reverse} paise of ${transferId} by ${ctx.actor}`.slice(0, 300) } },
-      }
-    );
-    logger.info({ referenceId: p.referenceId, transferId, reversalId: reversal.id, amount: reverse }, 'creator transfer reversed');
-  } catch (error) {
-    logger.error({ err: error, referenceId: p.referenceId }, 'creator transfer reversal failed');
-    await flagForReview(p._id, `Creator transfer reversal of ₹${paiseToRupees(reverse)} failed (${error instanceof Error ? error.message : String(error)}); recover it from the creator`);
-  }
 }
 
 /**
@@ -195,10 +147,9 @@ export async function applyRefundProcessed(refund: { id: string; payment_id: str
  * The creator's share follows the refund. Full refund: the earning is cancelled.
  * Partial refund: the earning keeps the part of the sale that was not refunded,
  * `originalAmount × (1 − refunded / paid)`, computed in paise from the original amount,
- * so webhook retries and later partial refunds give the same result. A `transferred`
- * earning (Route) follows the same rule: startRefund already reversed that part of the
- * transfer. An earning paid out by hand (or being paid) can't be changed: the payment is
- * flagged with the amount to recover from the creator.
+ * so webhook retries and later partial refunds give the same result. An earning that
+ * is already paid out (or being paid) can't be changed: the payment is flagged with
+ * the amount to recover from the creator.
  */
 async function adjustCreatorEarning(paymentDocId: unknown, refund: { id: string; payment_id: string }, partial: { paid: number; refunded: number } | null) {
   const earnings = await CreatorEarning.find({ razorpayPaymentId: refund.payment_id, status: { $ne: 'cancelled' } })
@@ -208,13 +159,13 @@ async function adjustCreatorEarning(paymentDocId: unknown, refund: { id: string;
     const original = e.originalAmount ?? e.amount;
     const originalPaise = rupeesToPaise(original);
     const keptPaise = partial && partial.paid > 0 ? Math.round((originalPaise * Math.max(0, partial.paid - partial.refunded)) / partial.paid) : 0;
-    const owed = e.status === 'pending' || e.status === 'failed' || e.status === 'transferred';
+    const owed = e.status === 'pending' || e.status === 'failed';
     if (owed) {
       const set = keptPaise > 0
         ? { amount: paiseToRupees(keptPaise), originalAmount: original, notes: `Partly refunded (${refund.id}): ₹${paiseToRupees(keptPaise)} of ₹${original}` }
         : { status: 'cancelled', notes: `Refunded (${refund.id})` };
       // Only ever lowers the amount, so an older refund confirmed late can't raise it again
-      await CreatorEarning.updateOne({ _id: e._id, status: { $in: ['pending', 'failed', 'transferred'] }, ...(keptPaise > 0 ? { amount: { $gt: paiseToRupees(keptPaise) } } : {}) }, { $set: set });
+      await CreatorEarning.updateOne({ _id: e._id, status: { $in: ['pending', 'failed'] }, ...(keptPaise > 0 ? { amount: { $gt: paiseToRupees(keptPaise) } } : {}) }, { $set: set });
     } else {
       // Already paid out (or being paid): the money has to be recovered by hand
       const recoverPaise = Math.max(0, rupeesToPaise(e.amount) - keptPaise);
@@ -247,31 +198,5 @@ export async function releasePartnerTransfer(referenceId: string): Promise<'rele
   p.razorpay.transferReleased = true;
   p.events.push({ at: new Date(), type: 'transfer_released', source: 'system', detail: transferId });
   await p.save();
-  return 'released';
-}
-
-/**
- * Releases the creator's held Route transfer once the buyer's document is generated
- * (POST /api/templates/generate-fill-pdf, and the reconcile job as a fallback). Safe to
- * call more than once; a no-op without a creator transfer, or once it is fully reversed.
- */
-export async function releaseCreatorTransfer(referenceId: string): Promise<'released' | 'none' | 'already'> {
-  await connectDB();
-  const p = await Payment.findOne({ referenceId }).lean<IPayment | null>();
-  if (!p || p.purpose !== 'template' || !['paid', 'partially_refunded'].includes(p.status) || !p.creatorAccountId || !p.razorpay.paymentId) return 'none';
-  if (p.razorpay.creatorTransferReleased) return 'already';
-  if ((p.razorpay.creatorTransferReversed ?? 0) >= (p.amounts.creatorShare ?? 0)) return 'none';
-  let transferId = p.razorpay.creatorTransferId;
-  if (!transferId) {
-    transferId = (await fetchPaymentTransfers(p.razorpay.paymentId)).find((t) => t.recipient === p.creatorAccountId)?.id;
-    if (!transferId) return 'none';
-  }
-  await releaseTransfer(transferId);
-  const now = new Date();
-  await Payment.updateOne(
-    { _id: p._id },
-    { $set: { 'razorpay.creatorTransferId': transferId, 'razorpay.creatorTransferReleased': true }, $push: { events: { at: now, type: 'creator_transfer_released', source: 'system', detail: transferId } } }
-  );
-  await CreatorEarning.updateOne({ razorpayPaymentId: p.razorpay.paymentId }, { $set: { razorpayTransferId: transferId, transferReleasedAt: now } });
   return 'released';
 }
