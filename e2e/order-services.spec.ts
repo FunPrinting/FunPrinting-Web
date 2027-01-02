@@ -40,8 +40,8 @@ test.describe('the 4-step order flow', () => {
     // One way to upload, and the other ways to order
     await expect(page.getByRole('button', { name: 'Choose files' })).toHaveCount(1);
     await expect(page.getByRole('link', { name: /Order in chat/ })).toHaveAttribute('href', `/chat?shop=${CODE}`);
-    await expect(page.getByRole('link', { name: /Make from a template/ })).toHaveAttribute('href', '/templates');
-    // This shop prints no photos
+    await expect(page.getByRole('link', { name: 'Fill a template' })).toHaveAttribute('href', '/templates');
+    // Step 2 is upload only: no photo card
     await expect(page.getByRole('button', { name: /Photos & ID cards/ })).toHaveCount(0);
     // The old service cards are gone
     await expect(page.getByRole('radiogroup', { name: 'Choose a service' })).toHaveCount(0);

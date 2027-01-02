@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ArrowRight, Banknote, CalendarClock, FileText, ImageUp, LayoutTemplate, Loader2, Lock, MapPin, MessageSquare, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
+import { ArrowRight, Banknote, CalendarClock, FileText, Loader2, Lock, MapPin, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
@@ -751,7 +751,6 @@ function OrderPageContent() {
   const shopName = shop ? (shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name) : null;
   const priceLine = shopPriceLine(shopProducts, shop?.colorRate);
   const chatHref = shop?.code ? `/chat?shop=${encodeURIComponent(shop.code)}` : '/chat';
-  const showPhotoCard = offeredPhotos === undefined || offeredPhotos.length > 0;
   const totalText = shownTotal !== null ? rupees(shownTotal) : null;
 
   const continueFromShop = () => {
@@ -1084,38 +1083,12 @@ function OrderPageContent() {
                 footer={files.length ? <div className="flex justify-end max-lg:hidden">{continueButton(() => goTo('options'), false, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
               >
                 <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
-                <div className="space-y-3">
-                  <p className="text-center text-xs font-semibold uppercase tracking-wider text-muted-foreground" aria-hidden>Or</p>
-                  <div className={cn('grid gap-3', showPhotoCard ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-                    <Link href={chatHref} className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <MessageSquare className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block font-medium">Order in chat</span>
-                        <span className="block text-xs text-muted-foreground">Send files and instructions to the shop</span>
-                      </span>
-                    </Link>
-                    {showPhotoCard ? (
-                      <button
-                        type="button"
-                        onClick={() => openPhotoSheet(offeredPhotos?.[0], offeredPhotos?.length ? offeredPhotos : undefined)}
-                        className="group flex items-start gap-3 rounded-xl border bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <ImageUp className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                        <span className="min-w-0">
-                          <span className="block font-medium">Photos & ID cards</span>
-                          <span className="block text-xs text-muted-foreground">Passport photos and ID copies, sized for you</span>
-                        </span>
-                      </button>
-                    ) : null}
-                    <Link href="/templates" className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <LayoutTemplate className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block font-medium">Make from a template</span>
-                        <span className="block text-xs text-muted-foreground">Resumes, cover pages, forms</span>
-                      </span>
-                    </Link>
-                  </div>
-                </div>
+                <p className="text-center text-[13px] text-muted-foreground" data-testid="no-file-links">
+                  No file?{' '}
+                  <Link href={chatHref} className="font-medium text-primary underline-offset-4 hover:underline">Order in chat</Link>
+                  {' · '}
+                  <Link href="/templates" className="font-medium text-primary underline-offset-4 hover:underline">Fill a template</Link>
+                </p>
               </StepSection>
 
               {/* 3. How to print */}
