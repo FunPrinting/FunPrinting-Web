@@ -266,3 +266,13 @@ export const creatorPayoutRateLimit = new Ratelimit({
     prefix: 'ratelimit:creator-payout',
     analytics: false,
 });
+/**
+ * Rate limiter for template review writes (reviews, replies, reports), keyed per signed-in user
+ * Allows 20 writes per 10 minutes
+ */
+export const reviewWriteRateLimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '10 m'),
+    prefix: 'ratelimit:template-review',
+    analytics: false,
+});

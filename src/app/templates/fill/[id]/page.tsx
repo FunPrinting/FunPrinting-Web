@@ -7,9 +7,10 @@ import { useSession } from 'next-auth/react';
 import { ArrowLeft, CircleAlert, Eye, FileText, Loader2, Lock, Pencil } from 'lucide-react';
 import { startTemplateCheckout } from '@/lib/payments/client';
 import { withProcessingFee } from '@/lib/payments/money';
-import { categoryLabel, priceLabel } from '@/lib/templates';
+import { priceLabel } from '@/lib/templates';
 import { readPending, savePending } from '@/lib/templates/pending';
 import InlineAuthModal from '@/components/InlineAuthModal';
+import { TemplateReviews } from '@/components/templates/TemplateReviews';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,6 @@ interface Template {
   id: string;
   name: string;
   description: string;
-  category: string;
   placeholders: string[];
   formSchema?: unknown[];
   /** Typed fields (older templates: derived from formSchema/placeholders). */
@@ -142,7 +142,7 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
           <h1 className="text-3xl font-semibold">{template.name}</h1>
           {template.description ? <p className="mt-2 max-w-2xl text-muted-foreground">{template.description}</p> : null}
         </div>
-        <div className="flex gap-1.5"><Badge variant="secondary">{categoryLabel(template.category)}</Badge><Badge variant={paid ? 'default' : 'outline'}>{priceLabel(template)}</Badge></div>
+        <div className="flex gap-1.5"><Badge variant={paid ? 'default' : 'outline'}>{priceLabel(template)}</Badge></div>
       </div>
       {ownerFree ? <p className="mt-3 text-sm text-muted-foreground">Free for you as the creator.</p> : null}
       {template.previewUrl ? (
@@ -213,6 +213,7 @@ export default function TemplateFillPage({ params }: { params: Promise<{ id: str
           {preview.url ? <img src={preview.url} alt="Preview of the first page with your details" className="max-h-[70vh] w-full rounded border bg-white object-contain" /> : null}
         </DialogContent>
       </Dialog>
+      <TemplateReviews templateId={template.id} />
       <InlineAuthModal
         isOpen={authOpen}
         onClose={() => setAuthOpen(false)}

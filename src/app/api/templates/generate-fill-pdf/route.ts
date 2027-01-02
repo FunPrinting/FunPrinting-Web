@@ -12,6 +12,7 @@ import { withRequestLogger, logger } from '@/lib/logger';
 import { docxToPdf, ConversionError } from '@/lib/documents/convert';
 import { FileFetchError } from '@/lib/documents/fileUrls';
 import { formDataTooLarge, loadTemplateDocx, TemplateError } from '@/lib/documents/templates';
+import { recordTemplateUse } from '@/lib/templates/uses';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -84,6 +85,7 @@ export async function POST(request: NextRequest) {
       });
     }
     log.info({ jobId, templateId }, 'template document generated');
+    if (!access.paid) await recordTemplateUse(templateId, user); // free uses: review eligibility and search ranking (never throws)
 
     return NextResponse.json({
       success: true,

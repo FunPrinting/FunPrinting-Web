@@ -6,14 +6,13 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import { Loader2, Pencil, Plus, Search, Trash2, Wallet } from 'lucide-react';
-import { TEMPLATE_CATEGORIES, categoryLabel, priceLabel } from '@/lib/templates';
+import { priceLabel } from '@/lib/templates';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { PayoutsCard } from '@/components/payouts/PayoutsCard';
 
@@ -21,7 +20,6 @@ interface Template {
   id: string;
   name: string;
   description: string;
-  category: string;
   placeholders: string[];
   isPublic: boolean;
   isPaid: boolean;
@@ -47,7 +45,6 @@ export default function MyTemplatesPage() {
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('all');
   const [toDelete, setToDelete] = useState<Template | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [earningsFor, setEarningsFor] = useState<Template | null>(null);
@@ -73,8 +70,8 @@ export default function MyTemplatesPage() {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (templates ?? []).filter((t) => (category === 'all' || t.category === category) && (!q || t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q)));
-  }, [templates, query, category]);
+    return (templates ?? []).filter((t) => !q || t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q));
+  }, [templates, query]);
 
   const openEarnings = async (t: Template) => {
     setEarningsFor(t);
@@ -140,13 +137,6 @@ export default function MyTemplatesPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your templates" aria-label="Search your templates" />
             </div>
-            <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="w-full sm:w-48" aria-label="Category"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All categories</SelectItem>
-                {TEMPLATE_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
           </div>
 
           {shown.length ? (
@@ -157,7 +147,6 @@ export default function MyTemplatesPage() {
                     <CardHeader className="gap-2">
                       <CardTitle className="line-clamp-2 text-base">{t.name}</CardTitle>
                       <div className="flex flex-wrap gap-1.5">
-                        <Badge variant="secondary">{categoryLabel(t.category)}</Badge>
                         <Badge variant={t.isPublic ? 'default' : 'outline'}>{t.isPublic ? 'Public' : 'Private'}</Badge>
                         <Badge variant="outline">{priceLabel(t)}</Badge>
                       </div>

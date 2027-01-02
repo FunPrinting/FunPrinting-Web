@@ -6,7 +6,8 @@ export interface IDynamicTemplate {
   id: string;
   name: string;
   description: string;
-  category: string;
+  /** Legacy: no longer shown or asked for. Kept for existing data. */
+  category?: string;
   pdfUrl: string;
   wordUrl?: string; // URL to the Word template file in cloud storage
   /** Page-1 PNG with the preview watermark (src/lib/previews), made after create / file update. */
@@ -45,6 +46,10 @@ export interface IDynamicTemplate {
     ifscCode?: string;
     bankName?: string;
   };
+  // Reviews (TemplateReview), kept up to date atomically; hidden reviews don't count
+  ratingSum?: number;
+  ratingCount?: number;
+  ratingAvg?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -65,11 +70,11 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     required: true,
     trim: true
   },
+  // Legacy, optional: no longer shown or asked for; existing values are kept
   category: {
     type: String,
-    required: true,
-    enum: ['lab-manual', 'assignment', 'report', 'certificate', 'other'],
-    default: 'other'
+    required: false,
+    enum: ['lab-manual', 'assignment', 'report', 'certificate', 'other']
   },
   pdfUrl: {
     type: String,
@@ -191,7 +196,10 @@ const dynamicTemplateSchema = new mongoose.Schema<IDynamicTemplate>({
     accountNumber: { type: String, required: false, trim: true },
     ifscCode: { type: String, required: false, trim: true },
     bankName: { type: String, required: false, trim: true }
-  }
+  },
+  ratingSum: { type: Number, default: 0, min: 0 },
+  ratingCount: { type: Number, default: 0, min: 0 },
+  ratingAvg: { type: Number, default: 0, min: 0, max: 5 }
 }, {
   timestamps: true
 });
