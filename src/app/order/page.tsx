@@ -125,7 +125,7 @@ function OrderPageContent() {
   const [priceChange, setPriceChange] = useState<PriceChange | null>(null);
   const [editingCartId, setEditingCartId] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
-  // Arriving from a shop's QR link (/s/<code> → /order?shop=<code>&product=<id>): that shop is chosen
+  // Arriving from a shop's QR link (/s/<code> redirects to /order?shop=<code>&step=2[&product=<id>]): that shop is chosen
   // A scanned or typed shop code (ServiceStep) asks again with a new n
   const shopCode = search.get('shop');
   const [shopRequest, setShopRequest] = useState(() => (shopCode ? { code: shopCode, n: 0 } : null));
