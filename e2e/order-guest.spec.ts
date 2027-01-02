@@ -47,10 +47,10 @@ test.describe('guest checkout (signed out, step 4)', () => {
 
   test('a saving of ₹10 or more shows in rupees', async ({ page }, info) => {
     await toPickup(page, 50);
-    // ₹100 printing → ₹10 off: ₹90 + ₹2.70 = ₹92.70; guest ₹103.00
+    // ₹100 printing → ₹10 off: ₹90 + ₹2.70 = ₹92.70; guest ₹103
     await expect(page.getByTestId('discount-badge')).toHaveText('Save ₹10');
     await expect(page.getByTestId('signin-total')).toHaveText('₹92.70');
-    await expect(page.getByTestId('guest-total')).toHaveText('₹103.00');
+    await expect(page.getByTestId('guest-total')).toHaveText('₹103');
     await shot(page, info.project.name, 'step4-save10');
   });
 
@@ -89,6 +89,9 @@ test.describe('guest checkout (signed out, step 4)', () => {
     await expect(form.getByLabel('Mobile number')).toBeFocused();
     await form.getByLabel('Mobile number').fill('+91 98765 43210');
     await form.getByLabel(/Email for the receipt/).fill('');
+    // Fixing a field removes its error straight away
+    await expect(form.getByText('Enter a 10-digit Indian mobile number')).toHaveCount(0);
+    await expect(form.getByText('Enter a valid email or leave it empty')).toHaveCount(0);
     await shot(page, info.project.name, 'form');
     await form.getByRole('button', { name: 'Pay ₹6.18' }).click();
     await page.waitForURL(PAYMENT_URL);

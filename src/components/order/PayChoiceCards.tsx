@@ -13,8 +13,11 @@ export interface CheckoutQuote {
   signedIn: { subtotal: number; fee: number; total: number; discountPaise: number; percent: number; capped: boolean; eligible: boolean | 'if_new'; reason?: string };
   signedInUser: boolean;
 }
-/** "₹102.00": final prices always show paise so the two cards line up. */
-export const rupeesExact = (paise: number) => `₹${(Math.round(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** "₹103" or "₹92.70": like the order summary, paise only when there are any. */
+export const rupeesExact = (paise: number) => {
+  const r = Math.round(paise) / 100;
+  return `₹${r.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(r) ? 0 : 2, maximumFractionDigits: 2 })}`;
+};
 interface Props {
   quote: CheckoutQuote | null;
   /** Guest total (paise) computed in the browser, used until the quote arrives. */
@@ -88,17 +91,17 @@ export function PayChoiceCards({ quote, fallbackTotal, paying, problem, onSignIn
             <form id={`${ids}-form`} className="mt-3 space-y-3" onSubmit={submitGuest} noValidate data-testid="guest-form">
               <div className="space-y-1.5">
                 <Label htmlFor={`${ids}-name`}>Your name</Label>
-                <Input id={`${ids}-name`} autoComplete="name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? `${ids}-name-err` : undefined} maxLength={80} />
+                <Input id={`${ids}-name`} autoComplete="name" value={form.name} onChange={(e) => { setForm((f) => ({ ...f, name: e.target.value })); setErrors((x) => ({ ...x, name: undefined })); }} aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? `${ids}-name-err` : undefined} maxLength={80} />
                 {errors.name ? <p id={`${ids}-name-err`} className="text-xs text-destructive">{errors.name}</p> : null}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor={`${ids}-phone`}>Mobile number</Label>
-                <Input id={`${ids}-phone`} type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} aria-invalid={Boolean(errors.phone)} aria-describedby={errors.phone ? `${ids}-phone-err` : undefined} maxLength={20} />
+                <Input id={`${ids}-phone`} type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={form.phone} onChange={(e) => { setForm((f) => ({ ...f, phone: e.target.value })); setErrors((x) => ({ ...x, phone: undefined })); }} aria-invalid={Boolean(errors.phone)} aria-describedby={errors.phone ? `${ids}-phone-err` : undefined} maxLength={20} />
                 {errors.phone ? <p id={`${ids}-phone-err`} className="text-xs text-destructive">{errors.phone}</p> : null}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor={`${ids}-email`}>Email for the receipt <span className="font-normal text-muted-foreground">(optional)</span></Label>
-                <Input id={`${ids}-email`} type="email" autoComplete="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? `${ids}-email-err` : undefined} maxLength={200} />
+                <Input id={`${ids}-email`} type="email" autoComplete="email" value={form.email} onChange={(e) => { setForm((f) => ({ ...f, email: e.target.value })); setErrors((x) => ({ ...x, email: undefined })); }} aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? `${ids}-email-err` : undefined} maxLength={200} />
                 {errors.email ? <p id={`${ids}-email-err`} className="text-xs text-destructive">{errors.email}</p> : null}
               </div>
               <p className="text-xs text-muted-foreground">The shop sees your name and phone. We keep a private link to this order on this device.</p>
