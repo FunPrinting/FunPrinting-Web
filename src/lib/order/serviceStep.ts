@@ -1,5 +1,5 @@
 /**
- * The "choose a service" step of /order (and the service cards on /s/[code] and /chat).
+ * The "choose a service" step of /order (and /chat).
  * Pure helpers only (no React, no fetch), so they are shared and tested.
  *
  * - serviceProducts: the cards to show, for a chosen shop or for no shop yet.
