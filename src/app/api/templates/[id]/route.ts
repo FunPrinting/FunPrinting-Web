@@ -74,6 +74,8 @@ export async function GET(
         currentVersion: template.currentVersion ?? 1,
         ...(canEdit ? { versions: await listVersions(template) } : {}),
         isPublic: template.isPublic,
+        // Watermarked page-1 image (public: it is not the product)
+        previewUrl: template.previewUrl || null,
         createdByType: template.createdByType,
         createdByName: template.createdByName,
         isPaid: template.isPaid || false,

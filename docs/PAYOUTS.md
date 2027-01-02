@@ -126,3 +126,74 @@ The partner app uses the API above.
 - Razorpay rejects details → 422 with the reason; nothing is saved.
 - Bank verification fails later → the lazy refresh marks the payout `failed`; the shop is asked to enter it again and prepaid checkout stops for it.
 - Razorpay timeout → 503; a retry with the same details reuses the idempotency key.
+
+## Template creator payouts
+
+Creators of paid templates get their share (100% − `templateCommissionPercent`, default 80%)
+through the same Route linked-account service (`src/lib/payouts/service.ts`, owner type
+`'creator'`). No RazorpayX: `src/lib/razorpayPayouts.ts` and the automatic "process" path of
+`/api/admin/creator-earnings/process` are gone; admins keep **Mark as paid** for creators
+without a payout account.
+
+### Setting it up
+
+**My templates → Payouts** card (`src/components/payouts/PayoutsCard.tsx`, `owner="creator"`;
+the shop card uses the same component). API: `GET/POST /api/creator/payout` (web session or
+customer app token). Same body, response and errors as `/api/partner/payout`, plus:
+
+- `GET` also returns `hasPhone`. Razorpay needs a phone number; when the account has none, the
+  card asks for one and `POST` accepts `phone` (10-digit Indian mobile, `+91`/`0` allowed,
+  saved to `User.phone`). Missing or invalid → `400 invalid_payout { field:'phone' }`.
+- Rate limit: 5 saves per hour per user (`creatorPayoutRateLimit`).
+- Linked account `reference_id` is `creator_<userId>`; the idempotency key includes the owner
+  type, so a person who is both a shop owner and a creator gets two separate accounts.
+- If Razorpay answers 409 naming an account that belongs to a shop (same email), the creator
+  save is refused (503) instead of overwriting the shop's settlement details.
+
+Stored: `User.creatorPayout`, the same masked shape as `Partner.payout` (shared schema
+`src/models/payoutAccount.ts`). Never the full account number or UPI ID. The old
+`/payout-settings` page (plain-text `User.upiId` / `User.bankDetails`) now redirects to
+`/my-templates#payouts`; its API and fields are still there for existing data (see "Left to do").
+
+### At a sale (`src/lib/payments/templateCheckout.ts`, `links.ts`)
+
+With `RAZORPAY_ROUTE_ENABLED=1` and a creator payout that is `active` or `pending`, the
+payment link carries a Route transfer:
+
+```json
+{ "account": "<creator acc_>", "amount": <creatorShare paise>, "currency": "INR",
+  "notes": { "templateId": "...", "referenceId": "TPL_..." }, "linked_account_notes": ["templateId"], "on_hold": true }
+```
+
+`Payment.creatorAccountId` records the account. Fulfilment (`createCreatorEarning`) looks up the
+transfer id (`GET /payments/{id}/transfers`) and creates the `CreatorEarning` with
+`status:'transferred'`, `razorpayTransferId`, and the masked destination. No payout account
+(or Route off, or a `failed` payout) → no transfer, the earning is `pending`, paid by hand.
+
+### Release after the document is generated
+
+`releaseCreatorTransfer(referenceId)` (`src/lib/payments/refunds.ts`) sets `on_hold:0` once the
+buyer's document is generated (`POST /api/templates/generate-fill-pdf`, in `after()`), like the
+shop release after printing. The reconcile job releases any held creator transfer whose
+purchase has `template.generationCount > 0`, in case that call failed. Idempotent
+(`razorpay.creatorTransferReleased`); sets `CreatorEarning.transferReleasedAt`.
+
+### Refunds
+
+`startRefund` reverses the creator transfer first (`POST /transfers/{id}/reversals`, amount in
+paise), using the same pro-rata rule as the earning adjustment: after refunds totalling `R` of a
+payment `P`, the creator keeps `round(share × (P − R) / P)`, or nothing once `R` reaches the
+subtotal. The reversal is the difference between what was transferred, already reversed
+(`razorpay.creatorTransferReversed`) and what is kept. Example: ₹50.47 paid, share ₹39.20,
+refund ₹10 → reverse ₹7.77; refunding the remaining ₹39 of the subtotal → reverse ₹31.43.
+The creator share is not included in `reverse_all` (that stays for shop transfers). If the
+reversal fails, the buyer is still refunded and the payment is flagged with the amount to
+recover. On `refund.processed` a `transferred` earning is lowered (or cancelled) like a
+`pending` one.
+
+### Left to do
+
+- `/api/user/payout-settings` and `User.upiId` / `User.bankDetails` still hold plain-text
+  details from before; the admin earnings page shows them for manual payouts. Migrate or delete
+  them once creators have moved to the Payouts card.
+- Razorpay `transfer.*` webhooks are not handled; the reconcile job is the fallback for releases.

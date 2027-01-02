@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { payoutAccountSchema, type IPayoutAccount } from './payoutAccount';
 
 export interface IUser {
   _id: string;
@@ -20,7 +21,12 @@ export interface IUser {
    * again if that payment fails or expires unpaid; kept after a refund.
    */
   firstOrderDiscount?: { claimedAt: Date; key: string; orderId?: string; paidAt?: Date };
-  // Optional payout details for creator monetization
+  /**
+   * Template creator payouts through a Razorpay Route linked account (docs/PAYOUTS.md).
+   * Masked only, like Partner.payout; set by POST /api/creator/payout.
+   */
+  creatorPayout?: IPayoutAccount;
+  /** Legacy manual payout details (/payout-settings). New creators use creatorPayout. */
   upiId?: string;
   bankDetails?: {
     accountHolderName?: string;
@@ -54,6 +60,7 @@ const userSchema = new mongoose.Schema<IUser>({
   codBlocked: { type: Boolean, default: false },
   lastLogin: { type: Date, required: false },
   firstOrderDiscount: { claimedAt: Date, key: String, orderId: String, paidAt: Date },
+  creatorPayout: { type: payoutAccountSchema, required: false },
   upiId: { type: String, required: false, trim: true },
   bankDetails: {
     accountHolderName: { type: String, required: false, trim: true },

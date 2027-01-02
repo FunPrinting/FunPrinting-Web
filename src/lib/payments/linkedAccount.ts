@@ -1,5 +1,5 @@
 /**
- * Razorpay Route linked accounts for partner payouts (docs/PAYOUTS.md).
+ * Razorpay Route linked accounts for shop (partner) and template creator payouts (docs/PAYOUTS.md).
  *
  * One composite call creates the linked account with its settlement account (UPI or bank):
  *   POST https://api.razorpay.com/v2/accounts   (basic auth, Idempotency-Key)
@@ -22,7 +22,10 @@ export type SettlementInput =
   | { method: 'bank_account'; accountNumber: string; ifsc: string; beneficiaryName: string };
 
 export interface LinkedAccountRequest {
+  /** Shop id; used as Razorpay reference_id unless referenceId is given. */
   partnerId: string;
+  /** reference_id for non-shop owners (creators: creator_<userId>). */
+  referenceId?: string;
   businessName: string;
   email: string;
   phone: string;
@@ -30,6 +33,12 @@ export interface LinkedAccountRequest {
   idempotencyKey: string;
   /** The account created earlier for this partner (update its settlement account instead). */
   existingAccountId?: string;
+  /**
+   * On 409 Razorpay names the account already linked to this reference or email. Return
+   * false to refuse reusing it (a creator whose email already belongs to a shop account
+   * must not overwrite the shop's settlement details). Default: reuse.
+   */
+  reuseConflictingAccount?: (accountId: string) => boolean | Promise<boolean>;
 }
 
 export type PayoutStatus = 'pending' | 'active' | 'failed';
@@ -74,7 +83,7 @@ export function buildAccountBody(req: LinkedAccountRequest) {
   return {
     type: 'route',
     tnc_accepted: true,
-    reference_id: req.partnerId,
+    reference_id: req.referenceId ?? req.partnerId,
     legal_business_name: legalBusinessName(req.businessName),
     business_type: 'individual',
     email: req.email,
@@ -182,7 +191,7 @@ export async function createOrUpdateLinkedAccount(req: LinkedAccountRequest, dep
     const result = classify(res.status, res.body);
     if (result.kind === 'conflict') {
       const existing = accountIdIn(res.body);
-      if (existing) return await updateSettlement(creds, existing, req);
+      if (existing && (!req.reuseConflictingAccount || (await req.reuseConflictingAccount(existing)))) return await updateSettlement(creds, existing, req);
     }
     return result;
   } catch (error) {

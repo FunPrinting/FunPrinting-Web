@@ -70,6 +70,8 @@ export interface IPayment {
   currency: 'INR';
   partnerId?: string;
   partnerAccountId?: string;
+  /** Template sales: the creator's Route linked account that receives amounts.creatorShare. */
+  creatorAccountId?: string;
 
   razorpay: {
     paymentLinkId?: string;
@@ -78,6 +80,11 @@ export interface IPayment {
     method?: string;
     transferId?: string;
     transferReleased?: boolean;
+    /** Creator share transfer (template sales); held until the document is generated. */
+    creatorTransferId?: string;
+    creatorTransferReleased?: boolean;
+    /** Paise of the creator transfer reversed by refunds so far. */
+    creatorTransferReversed?: number;
     refundIds?: string[];
     processedRefundIds?: string[];
   };
@@ -145,6 +152,7 @@ const paymentSchema = new Schema<IPayment>(
     currency: { type: String, enum: ['INR'], default: 'INR' },
     partnerId: String,
     partnerAccountId: String,
+    creatorAccountId: String,
 
     razorpay: {
       paymentLinkId: String,
@@ -153,6 +161,9 @@ const paymentSchema = new Schema<IPayment>(
       method: String,
       transferId: String,
       transferReleased: Boolean,
+      creatorTransferId: String,
+      creatorTransferReleased: Boolean,
+      creatorTransferReversed: Number,
       refundIds: [String],
       processedRefundIds: [String],
     },

@@ -124,7 +124,8 @@ describe('template API with corpus documents', () => {
       const stored = mocks.files.get(body.wordUrl)!;
       expect(await checkFilled(c, source, stored)).toEqual([]);
       for (const fn of mocks.after) await fn();
-      expect(mocks.converted[0].equals(stored)).toBe(true);
+      // The filled document is converted (create also converts the blank template for its card preview)
+      expect(mocks.converted.some((b) => b.equals(stored))).toBe(true);
     }, 60_000);
   }
 

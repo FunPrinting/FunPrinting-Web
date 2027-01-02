@@ -75,6 +75,14 @@ export async function POST(request: NextRequest) {
 
     // after() keeps the function alive until the conversion finishes
     after(() => convertInBackground(jobId, user.id, filled, wordUrl, createdAt));
+    // The buyer has their document: the creator's held Route share can go (docs/PAYOUTS.md)
+    if (access.paid) {
+      const referenceId = access.referenceId;
+      after(async () => {
+        const { releaseCreatorTransfer } = await import('@/lib/payments/refunds');
+        await releaseCreatorTransfer(referenceId).catch((err) => logger.error({ err, referenceId }, 'creator transfer release failed'));
+      });
+    }
     log.info({ jobId, templateId }, 'template document generated');
 
     return NextResponse.json({

@@ -127,7 +127,8 @@ describe('docxToPdf', () => {
     vi.resetModules();
     vi.stubEnv('CLOUDMERSIVE_API_KEY', 'k');
     vi.stubEnv('CONVERTAPI_SECRET', 's');
-    vi.stubEnv('DOCX_TO_PDF_PROVIDERS', '');
+    vi.stubEnv('DOCX_TO_PDF_ALLOW_EXTERNAL', '1');
+    vi.stubEnv('DOCX_TO_PDF_PROVIDERS', 'cloudmersive,convertapi');
     vi.doMock('@/lib/cloudmersive', () => ({ convertDocxToPdf: vi.fn(async () => Promise.reject(new Error('quota exceeded'))) }));
     vi.doMock('@/lib/freeConverters', () => ({ convertDocxToPdfViaConvertAPI: vi.fn(async () => pdf), convertDocxToPdfViaILovePDF: vi.fn() }));
     const { docxToPdf } = await import('@/lib/documents/convert');
@@ -137,6 +138,7 @@ describe('docxToPdf', () => {
   it('rejects output that is not a PDF and reports every attempt', async () => {
     vi.resetModules();
     vi.stubEnv('CLOUDMERSIVE_API_KEY', 'k');
+    vi.stubEnv('DOCX_TO_PDF_ALLOW_EXTERNAL', '1');
     vi.stubEnv('DOCX_TO_PDF_PROVIDERS', 'cloudmersive');
     vi.doMock('@/lib/cloudmersive', () => ({ convertDocxToPdf: vi.fn(async () => Buffer.from('<html>error</html>')) }));
     const { docxToPdf, ConversionError } = await import('@/lib/documents/convert');

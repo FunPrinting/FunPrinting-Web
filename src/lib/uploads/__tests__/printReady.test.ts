@@ -65,7 +65,7 @@ describe('prepareUpload', () => {
     expect(out.pages).toBe(2);
     expect(out.estimated).toBe(false);
     expect(out.pdf?.subarray(0, 5).toString()).toBe('%PDF-');
-    expect(conv.providers).toEqual([['cloudmersive', 'convertapi', 'libreoffice']]);
+    expect(conv.providers).toEqual([['gotenberg', 'libreoffice', 'cloudmersive', 'convertapi']]);
   });
 
   it('an image is placed on a page', async () => {
