@@ -24,6 +24,11 @@ import { createLinkForPayment, newPaymentAttempt, type CheckoutResult } from '@/
 import { isRouteEnabled } from '@/lib/payments/config';
 import { hasPayoutDestination } from '@/lib/payouts/service';
 import type { SessionUser } from '@/lib/authz';
+import { guestSchema, type GuestDetails } from '@/lib/guest/validation';
+import { guestOrderPath, hashGuestToken, newGuestToken, sealGuestToken } from '@/lib/guest/token';
+import { discountedTotals, firstOrderDiscount, type OrderDiscount } from '@/lib/payments/discount';
+import { attachClaimToOrder, claimFirstOrderDiscount, firstOrderEligibility, releaseClaimByKey, releaseFirstOrderDiscount } from '@/lib/payments/firstOrder';
+import Payment from '@/models/Payment';
 
 /** Errors shown to the customer as-is (400). */
 export class CheckoutError extends Error {
@@ -95,6 +100,8 @@ export const printCheckoutSchema = z.object({
 });
 
 export type PrintCheckoutInput = z.infer<typeof printCheckoutSchema>;
+/** Guest checkout body (/api/checkout signed out): `guest` instead of `customerInfo`. */
+export const guestCheckoutSchema = printCheckoutSchema.omit({ customerInfo: true }).extend({ guest: guestSchema });
 
 function codCheckoutResult(order: { orderId: string; pricing?: { subtotal?: number; fee?: number; total?: number }; amount: number; createdAt?: Date }): CheckoutResult {
   const path = `/orders/${encodeURIComponent(order.orderId)}`;
@@ -136,10 +143,41 @@ export async function resolveCheckoutShop(partner: PartnerForFirstShop, shopId?:
 export interface PrintCheckoutOptions {
   /** Placed from this chat (/chat): the order's chat messages go to that conversation. */
   chatConversationId?: string;
+  /**
+   * Guest checkout (no account): `user` is then a stand-in whose email is the guest owner
+   * address (src/lib/guest/token.ts guestOwnerEmail). Online payment only.
+   */
+  guest?: GuestDetails;
+  /** Upload receipt owners accepted (default: the user's email). */
+  receiptOwners?: string[];
+  /**
+   * Offer the first-order sign-in discount (the web order page, whose step 4 shows it).
+   * Chat orders quote their own price in the thread, so they don't pass this.
+   */
+  firstOrderDiscount?: boolean;
+}
+/**
+ * Guest retry of the same checkout (double click): the first response's token can't be
+ * shown again (only its hash is stored), so a fresh one replaces it.
+ */
+async function withFreshGuestToken(result: CheckoutResult, guest: GuestDetails | undefined): Promise<CheckoutResult> {
+  if (!guest || !result.orderId) return result;
+  const token = newGuestToken();
+  const tokenHash = hashGuestToken(token);
+  await Order.updateOne(
+    { orderId: result.orderId, guest: true },
+    { $set: { 'guestAccess.tokenHash': tokenHash, ...(guest.email ? { 'guestAccess.tokenSealed': sealGuestToken(token) } : {}) } }
+  );
+  await Payment.updateMany({ orderId: result.orderId, guest: true }, { $set: { guestTokenHash: tokenHash } });
+  return { ...result, guestToken: token, guestOrderUrl: guestOrderPath(result.orderId, token) };
 }
 
 export async function createPrintCheckout(user: SessionUser, input: PrintCheckoutInput, requestOrigin: string, opts: PrintCheckoutOptions = {}): Promise<CheckoutResult> {
   await connectDB();
+  const guest = opts.guest;
+  if (guest && input.paymentMethod === 'cod') {
+    throw new CheckoutError('Cash on pickup needs sign-in. Sign in, or pay online.', 401, 'sign_in_required');
+  }
 
   // Double click / retried request: return the same attempt
   if (input.paymentMethod === 'cod') {
@@ -151,11 +189,17 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     if (existingCod) return codCheckoutResult(existingCod);
   }
   const existing = await newPaymentAttempt.findReusable(user.email, input.idempotencyKey);
-  if (existing) return existing;
+  if (existing) return withFreshGuestToken(existing, guest);
 
   // 1. Files: only server-issued receipts are accepted
+  const receiptOwners = opts.receiptOwners?.length ? opts.receiptOwners : [user.email];
   const receipts: UploadReceipt[] = input.files.map((f, i) => {
-    const check = verifyUploadReceipt(f.receipt, user.email);
+    let check = verifyUploadReceipt(f.receipt, receiptOwners[0]);
+    for (const owner of receiptOwners.slice(1)) {
+      if (check.ok) break;
+      const next = verifyUploadReceipt(f.receipt, owner);
+      if (next.ok) check = next;
+    }
     if (!check.ok) throw new CheckoutError(`File ${i + 1}: ${check.error}`);
     if (check.receipt.estimated) {
       // The price must be based on a real page count
@@ -297,11 +341,33 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     totals = { subtotal: quote.subtotal, fee: feePaise, total: quote.subtotal + feePaise };
   }
 
+  // 4b. First-order sign-in discount: online, signed in, eligible, claimed once (atomically)
+  let discount: OrderDiscount | undefined;
+  let discountClaim: { userId: string; phone?: string } | undefined;
+  if (!isCod && !guest && opts.firstOrderDiscount) {
+    const offer = firstOrderDiscount({ subtotal: quote.subtotal, delivery: quote.delivery, deliveryByShop: method === 'shop' });
+    if (offer.amountPaise > 0) {
+      const eligibility = await firstOrderEligibility(user);
+      if (eligibility.eligible && (await claimFirstOrderDiscount(eligibility.userId, input.idempotencyKey))) {
+        discount = { kind: 'first_order', amountPaise: offer.amountPaise, percent: offer.percent };
+        discountClaim = { userId: eligibility.userId, phone: eligibility.phone };
+        const d = discountedTotals(quote.subtotal, offer.amountPaise);
+        totals = { subtotal: d.subtotal, fee: d.fee, total: d.total };
+      }
+    }
+  }
+  const releaseClaim = async () => {
+    if (discountClaim) await releaseClaimByKey(discountClaim.userId, input.idempotencyKey).catch(() => undefined);
+  };
   try {
     assertChargeable(totals.total);
   } catch (error) {
+    await releaseClaim();
     throw new CheckoutError(error instanceof Error ? error.message : 'Invalid amount');
   }
+  // 4c. Guest: private link token (only its hash is stored) and the pickup code
+  const guestToken = guest ? newGuestToken() : undefined;
+  const handoverCode = method === 'shop' ? newHandoverCode() : undefined;
 
   // 5. Order
   const fileOptions = input.files.map((f, i) => {
@@ -327,10 +393,24 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     // The owner is the signed-in account (COD eligibility and no-show penalties use it);
     // a different email typed into the form is kept only as contact info.
     customerInfo: { ...input.customerInfo, email: user.email.toLowerCase() },
-    ...(/^[0-9a-fA-F]{24}$/.test(user.id) ? { userId: user.id } : {}),
-    ...(input.customerInfo.email.toLowerCase() !== user.email.toLowerCase()
-      ? { contactEmail: input.customerInfo.email.toLowerCase() }
-      : {}),
+    ...(!guest && /^[0-9a-fA-F]{24}$/.test(user.id) ? { userId: user.id } : {}),
+    ...(guest
+      ? {
+          ...(guest.email ? { contactEmail: guest.email } : {}),
+          guest: true,
+          guestAccess: {
+            name: guest.name,
+            phone: guest.phone,
+            email: guest.email,
+            tokenHash: hashGuestToken(guestToken!),
+            ...(guest.email ? { tokenSealed: sealGuestToken(guestToken!) } : {}),
+            pickupCode: handoverCode ?? newHandoverCode(),
+          },
+        }
+      : input.customerInfo.email.toLowerCase() !== user.email.toLowerCase()
+        ? { contactEmail: input.customerInfo.email.toLowerCase() }
+        : {}),
+    ...(discount ? { discount: { ...discount, ...(discountClaim?.phone ? { phone: discountClaim.phone } : {}) } } : {}),
     orderType: 'file',
     fileURLs: urls,
     fileTypes: receipts.map((r) => r.mime),
@@ -357,7 +437,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       deliveryCharge,
       method,
       distance,
-      ...(method === 'shop' ? { handover: { code: newHandoverCode(), attempts: 0 } } : {}),
+      ...(handoverCode ? { handover: { code: handoverCode, attempts: 0 } } : {}),
     },
     partnerId: String(partner._id),
     ...(shopId ? { shopId } : {}),
@@ -368,6 +448,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
       fee: paiseToRupees(totals.fee),
       total: paiseToRupees(totals.total),
       delivery: paiseToRupees(quote.delivery),
+      ...(discount ? { discount: paiseToRupees(discount.amountPaise) } : {}),
       files: quote.files.map((f) => ({ name: f.name, pages: f.pages, colorPages: f.colorPageCount, bwPages: f.bwPageCount, amount: paiseToRupees(f.amount) })),
       partnerPricing: true,
     },
@@ -382,6 +463,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
   try {
     order = await orderDoc.save();
   } catch (error) {
+    await releaseClaim();
     if ((error as { code?: number }).code === 11000 && String((error as Error).message).includes('checkoutKey')) {
       if (isCod) {
         const againCod = await Order.findOne({
@@ -392,7 +474,7 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
         if (againCod) return codCheckoutResult(againCod);
       }
       const again = await newPaymentAttempt.findReusable(user.email, input.idempotencyKey);
-      if (again) return again;
+      if (again) return withFreshGuestToken(again, guest);
       throw new CheckoutError('Your payment is being prepared. Please try again in a moment.', 409);
     }
     throw error;
@@ -423,24 +505,38 @@ export async function createPrintCheckout(user: SessionUser, input: PrintCheckou
     return codCheckoutResult(order);
   }
 
+  if (discountClaim) await attachClaimToOrder(discountClaim.userId, input.idempotencyKey, order.orderId);
   // 6b. Online payment: create Razorpay Payment Link
-  const payment = await newPaymentAttempt.create({
-    purpose: 'print_order',
-    user,
-    idempotencyKey: input.idempotencyKey,
-    orderId: order.orderId,
-    totals,
-    partner: { id: String(partner._id), accountId: partner.razorpayAccountId },
-    delivery: { amount: quote.delivery, byShop: method === 'shop' },
-  });
+  let payment;
+  try {
+    payment = await newPaymentAttempt.create({
+      purpose: 'print_order',
+      user,
+      idempotencyKey: input.idempotencyKey,
+      orderId: order.orderId,
+      totals,
+      partner: { id: String(partner._id), accountId: partner.razorpayAccountId },
+      delivery: { amount: quote.delivery, byShop: method === 'shop' },
+      discount,
+      guest: guest ? { name: guest.name, phone: guest.phone, email: guest.email, tokenHash: hashGuestToken(guestToken!) } : undefined,
+    });
+  } catch (error) {
+    await Order.updateOne({ _id: order._id, status: 'pending_payment' }, { $set: { status: 'cancelled', paymentStatus: 'failed' } });
+    await releaseFirstOrderDiscount(order.orderId).catch(() => undefined);
+    throw error;
+  }
   const result = await createLinkForPayment(payment, {
     description: `FunPrinting order ${order.orderId}`,
-    customer: { name: input.customerInfo.name, email: input.customerInfo.email, contact: input.customerInfo.phone },
+    // Guests: the Razorpay customer is the guest (email only if they gave one)
+    customer: guest
+      ? { name: guest.name, contact: guest.phone, ...(guest.email ? { email: guest.email } : {}) }
+      : { name: input.customerInfo.name, email: input.customerInfo.email, contact: input.customerInfo.phone },
     requestOrigin,
     onFailure: async () => {
       await Order.updateOne({ _id: order._id, status: 'pending_payment' }, { $set: { status: 'cancelled', paymentStatus: 'failed' } });
+      await releaseFirstOrderDiscount(order.orderId);
     },
   });
   await Order.updateOne({ _id: order._id }, { $set: { paymentRef: result.referenceId } });
-  return result;
+  return guest && guestToken ? { ...result, guestToken, guestOrderUrl: guestOrderPath(order.orderId, guestToken) } : result;
 }

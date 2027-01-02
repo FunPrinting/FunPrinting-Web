@@ -4,22 +4,29 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ArrowRight, Banknote, CalendarClock, FileText, ImageUp, LayoutTemplate, Loader2, Lock, MapPin, MessageSquare, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
+import { ArrowRight, Banknote, CalendarClock, FileText, Loader2, Lock, MapPin, QrCode, ShoppingCart, Store, Truck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import InlineAuthModal from '@/components/InlineAuthModal';
 import InlinePhoneModal from '@/components/InlinePhoneModal';
 import { DeliveryChooser, type DeliveryAddress, type DeliverySpeedChoice } from '@/components/order/DeliveryChooser';
 import { ShopPicker, type ShopChoice } from '@/components/order/ShopPicker';
+import { PayChoiceCards, rupeesExact, type CheckoutQuote } from '@/components/order/PayChoiceCards';
+import { discountBadge } from '@/lib/order/discountBadge';
+import { rememberGuestOrder } from '@/lib/guest/deviceOrders';
+import type { GuestDetails } from '@/lib/guest/validation';
 import { SchedulePicker } from '@/components/order/SchedulePicker';
 import type { ScheduledSlotSelection } from '@/lib/scheduling';
 import { FileCard } from '@/components/order/FileCard';
 import { FileDropzone } from '@/components/order/FileDropzone';
+import { SmartFileRow } from '@/components/order/SmartFileRow';
+import { classifyImages, defaultChips, documentSuggestions, imageChoices, shopCapabilities, type ImageChoice, type Suggestion, type SuggestionId } from '@/lib/order/smartDefaults';
+import { detectColorPages } from '@/lib/order/colorPages';
 import { PhotoSheetBuilder, type PhotoSheetReady } from '@/components/photo/PhotoSheetBuilder';
 import { ScanShopDialog } from '@/components/order/ScanShopDialog';
 import { StepProgress, StepSection, stepHeadingId, type StepStatus } from '@/components/order/OrderSteps';
 import { isPhotoProductId, type PhotoProductId } from '@/lib/photo/layout';
-import { countPages, PageCountError, uploadFile } from '@/lib/order/client';
-import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
+import { countPages, PageCountError, readImageSize, uploadFile } from '@/lib/order/client';
+import { colorPagesOf, DEFAULT_OPTIONS, describeOptions, fileKind, fileProblem, MAX_FILES, parcelWeight, splitFileName, totals, type Finishing, type OrderFile, type PrintOptions } from '@/lib/order/files';
 import { saveOrderDraft, takeOrderDraft } from '@/lib/orderStatePersistence';
 import { EMPTY_SELECTION, finishingOptions, presetForNewFiles, selectService } from '@/lib/order/serviceStep';
 import { useShopProducts, type ShopProductsSeed } from '@/lib/order/useShopProducts';
@@ -40,6 +47,16 @@ interface Customer {
   email: string;
   phone: string;
 }
+/** What step 2 found out about a file (kept beside the files, not in their options). */
+interface FileSmart {
+  /** Colour pages found in a PDF: undefined while checking, null if not checked. */
+  colorPages?: number[] | null;
+  dismissed: SuggestionId[];
+  /** Photos: what to print it as, and the batch it was added with (ID card front and back go together). */
+  image?: { choice: ImageChoice; batch: string };
+}
+const ALL_PHOTOS: PhotoProductId[] = ['id_card_copy', 'passport_photo', 'mini_prints'];
+
 interface PriceChange {
   orderId: string;
   total: number;
@@ -121,11 +138,13 @@ function OrderPageContent() {
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [payingAs, setPayingAs] = useState<'account' | 'guest' | null>(null);
+  const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [addingToCart, setAddingToCart] = useState(false);
   const [priceChange, setPriceChange] = useState<PriceChange | null>(null);
   const [editingCartId, setEditingCartId] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
-  // Arriving from a shop's QR link (/s/<code> → /order?shop=<code>&product=<id>): that shop is chosen
+  // Arriving from a shop's QR link (/s/<code> redirects to /order?shop=<code>&step=2[&product=<id>]): that shop is chosen
   // A scanned or typed shop code (ServiceStep) asks again with a new n
   const shopCode = search.get('shop');
   const [shopRequest, setShopRequest] = useState(() => (shopCode ? { code: shopCode, n: 0 } : null));
@@ -139,6 +158,11 @@ function OrderPageContent() {
   const productPreset = useMemo(() => presetForNewFiles(service), [service]);
   const paperSizes = useMemo(() => paperSizesFor(shopProducts), [shopProducts]);
   const offeredPhotos = useMemo(() => offeredPhotoProducts(shopProducts), [shopProducts]);
+  const offeredPhotosRef = useRef(offeredPhotos);
+  offeredPhotosRef.current = offeredPhotos;
+  // Step 2's smart defaults: colour pages found, dismissed suggestions, what each photo is
+  const [smart, setSmart] = useState<Record<string, FileSmart>>({});
+  const patchSmart = useCallback((id: string, patch: Partial<FileSmart>) => setSmart((m) => (m[id] ? { ...m, [id]: { ...m[id], ...patch } } : m)), []);
   const fileInput = useRef<HTMLInputElement>(null);
   const [scanOpen, setScanOpen] = useState(false);
 
@@ -325,10 +349,29 @@ function OrderPageContent() {
         toast.error(e instanceof PageCountError ? e.message : `We couldn’t add “${file.name}”.`);
       }
     }
+    // Photos: what they probably are, from their shape (the batch decides ID card front/back, mini prints)
+    const images = added.filter((d) => fileKind(d.file) === 'image' && !d.product);
+    const sizes = await Promise.all(images.map((d) => readImageSize(d.file)));
+    const choices = classifyImages(sizes, offeredPhotosRef.current ?? ALL_PHOTOS);
+    const batch = newId();
+    setSmart((m) => {
+      const next = { ...m };
+      added.forEach((d) => (next[d.id] = { dismissed: [], colorPages: fileKind(d.file) === 'pdf' ? undefined : null }));
+      images.forEach((d, i) => (next[d.id].image = { choice: choices[i], batch }));
+      return next;
+    });
     setFiles((prev) => [...prev, ...added]);
     setCounting(false);
-    // Adding a document on "What to print" moves on to "How to print"
-    if (added.length && activeRef.current === 'files') goTo('options');
+    // Stay on "What to print": the defaults and suggestions show here; Continue moves on
+
+    // Colour pages of PDFs, one file at a time in the background
+    void (async () => {
+      for (const d of added) {
+        if (fileKind(d.file) !== 'pdf') continue;
+        const colorPages = await detectColorPages(d.file);
+        patchSmart(d.id, { colorPages });
+      }
+    })();
 
     // Immediately preprocess & upload documents in the background
     if (isAuthenticated) {
@@ -336,7 +379,7 @@ function OrderPageContent() {
         uploadSingleFile(doc.id, doc.file).catch(() => {});
       }
     }
-  }, [isAuthenticated, uploadSingleFile, productPreset, goTo]);
+  }, [isAuthenticated, uploadSingleFile, productPreset, patchSmart]);
 
   // Photo sheets are a finished PDF: only the number of sheets (copies) can change
   const updateFile = (id: string, patch: Partial<PrintOptions>) =>
@@ -344,19 +387,21 @@ function OrderPageContent() {
 
   // ── Photo sheets (passport photos, ID card copies, mini prints) ─────
   const [photoOpen, setPhotoOpen] = useState(false);
-  const [photoChoice, setPhotoChoice] = useState<{ product?: PhotoProductId; products?: PhotoProductId[] }>({});
+  const [photoChoice, setPhotoChoice] = useState<{ product?: PhotoProductId; products?: PhotoProductId[]; files?: File[]; sourceIds?: string[] }>({});
   const addPhotoSheet = (sheet: PhotoSheetReady) => {
     if (filesRef.current.length >= MAX_FILES) return toast.error(`You can add up to ${MAX_FILES} documents per order.`);
     // The card shows the server's preview; checkout uses the receipt of the generated PDF
     const preview = dataUrlToFile(sheet.preview, sheet.fileName.replace(/\.pdf$/i, '.jpg'), 'image/jpeg');
     const doc: OrderFile = { ...makeFile(preview, sheet.pages, sheet.options), uploadStatus: 'uploaded', uploadProgress: 100, receipt: sheet.receipt };
     receipts.current.set(doc.id, sheet.receipt);
+    // Photos from step 2 are replaced by the sheet made from them
+    photoChoice.sourceIds?.forEach((id) => removeFile(id));
     setFiles((prev) => [...prev, doc]);
     setPhotoOpen(false);
     goTo('options');
   };
-  const openPhotoSheet = (product?: PhotoProductId, products?: PhotoProductId[]) => {
-    setPhotoChoice({ product, products });
+  const openPhotoSheet = (product?: PhotoProductId, products?: PhotoProductId[], from?: OrderFile[]) => {
+    setPhotoChoice({ product, products, files: from?.map((f) => f.file), sourceIds: from?.map((f) => f.id) });
     if (!isAuthenticated) {
       setAuthMode('signin');
       setAuthOpen(true);
@@ -377,6 +422,11 @@ function OrderPageContent() {
       return prev.filter((f) => f.id !== id);
     });
     receipts.current.delete(id);
+    setSmart((m) => {
+      const rest = { ...m };
+      delete rest[id];
+      return rest;
+    });
   };
 
   /** A scanned or typed shop code: open that shop, then move on from "Where to print". */
@@ -586,8 +636,34 @@ function OrderPageContent() {
   }, [delivery.type, shop?.id, shop?.deliveryPoint, printingPrice, isAuthenticated]);
 
   const usingCod = paymentMethod === 'cod' && Boolean(codInfo?.eligible) && delivery.type === 'pickup' && printingPrice !== null;
-  const shownFee = usingCod ? codInfo!.cashFee : (sums?.fee ?? 0);
-  const shownTotal = usingCod ? Math.round((printingPrice! + codInfo!.cashFee) * 100) / 100 : (sums?.total ?? null);
+  // Guest and signed-in totals from the server (first-order discount), refreshed after sign-in
+  const printingPaise = printingPrice === null ? null : Math.round(printingPrice * 100);
+  const deliveryPaise = Math.round(shownDelivery * 100);
+  const deliveryByShop = delivery.type === 'delivery' && speed === 'shop';
+  useEffect(() => {
+    if (printingPaise === null || authLoading) {
+      setQuote(null);
+      return;
+    }
+    let stale = false;
+    const qs = new URLSearchParams({ printing: String(printingPaise), delivery: String(deliveryPaise), deliveryByShop: deliveryByShop ? '1' : '0', paymentMethod: usingCod ? 'cod' : 'online' });
+    fetch(`/api/checkout/quote?${qs}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!stale) setQuote(data?.success ? data : null);
+      })
+      .catch(() => {
+        if (!stale) setQuote(null);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [printingPaise, deliveryPaise, deliveryByShop, usingCod, isAuthenticated, authLoading]);
+  const discountPaise = isAuthenticated && !usingCod && quote?.signedIn.eligible === true ? quote.signedIn.discountPaise : 0;
+  const discountActive = discountPaise > 0;
+  const shownFee = usingCod ? codInfo!.cashFee : discountActive ? quote!.signedIn.fee / 100 : (sums?.fee ?? 0);
+  const shownTotal = usingCod ? Math.round((printingPrice! + codInfo!.cashFee) * 100) / 100 : discountActive ? quote!.signedIn.total / 100 : (sums?.total ?? null);
+  const fullTotal = sums?.total ?? null;
 
   // ── Cart ───────────────────────────────────────────────────────────
   const addAllToCart = async () => {
@@ -628,19 +704,25 @@ function OrderPageContent() {
     window.location.assign(url);
   };
 
-  const pay = async () => {
-    if (!isAuthenticated) {
-      setAuthMode('signin');
-      setAuthOpen(true);
-      return;
-    }
+  const openSignIn = () => {
+    setAuthMode('signin');
+    setAuthOpen(true);
+  };
+  /** Pay signed in, or (signed out) as a guest with name and phone. */
+  const pay = async (guest?: GuestDetails) => {
+    const asGuest = !isAuthenticated && Boolean(guest);
+    if (!isAuthenticated && !asGuest) return openSignIn();
     if (problem) return toast.error(problem);
-    if (!customer.phone || customer.phone.replace(/\D/g, '').length < 10) {
+    if (asGuest && usingCod) return openSignIn();
+    if (!asGuest && (!customer.phone || customer.phone.replace(/\D/g, '').length < 10)) {
       setPhoneOpen(true);
       return;
     }
     setPaying(true);
+    setPayingAs(asGuest ? 'guest' : 'account');
     try {
+      // Signed out: one guest upload id for all files (httpOnly cookie)
+      if (asGuest) await fetch('/api/guest/session', { method: 'POST' }).catch(() => undefined);
       const list = filesRef.current;
 
       // 1. Check if any file failed to upload
@@ -677,7 +759,7 @@ function OrderPageContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           idempotencyKey: checkoutKey.current,
-          customerInfo: customer,
+          ...(asGuest ? { guest } : { customerInfo: customer }),
           files: list.map((f) => ({
             receipt: receipts.current.get(f.id),
             pageSize: f.pageSize,
@@ -702,7 +784,7 @@ function OrderPageContent() {
             ...(delivery.type === 'pickup' && scheduledSlot ? { scheduledSlot } : {}),
           },
           expectedDate: scheduledSlot ? scheduledSlot.date : new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10),
-          paymentMethod: usingCod ? 'cod' : 'online',
+          paymentMethod: usingCod && !asGuest ? 'cod' : 'online',
         }),
       });
       const data = await res.json().catch(() => ({ success: false, error: 'Unexpected response from the server' }));
@@ -719,9 +801,12 @@ function OrderPageContent() {
         return;
       }
 
+      // Guest: keep the private order link on this device (shown in My orders)
+      if (data.guestToken && data.orderId) rememberGuestOrder(data.orderId, data.guestToken);
       // 5. The server's price is final; ask again if it differs from what was shown
       const total = (data.amounts?.total ?? 0) / 100;
-      if (sums && Math.abs(total - sums.total) >= 1) {
+      const expected = asGuest ? (quote ? quote.guest.total / 100 : sums?.total) : shownTotal;
+      if (expected !== null && expected !== undefined && Math.abs(total - expected) >= 1) {
         setPriceChange({ orderId: data.orderId, total, paymentUrl: data.paymentUrl });
         return;
       }
@@ -730,6 +815,7 @@ function OrderPageContent() {
       toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
     } finally {
       setPaying(false);
+      setPayingAs(null);
     }
   };
 
@@ -751,7 +837,6 @@ function OrderPageContent() {
   const shopName = shop ? (shop.deliveryPoint ? `${shop.deliveryPoint} (${shop.name})` : shop.name) : null;
   const priceLine = shopPriceLine(shopProducts, shop?.colorRate);
   const chatHref = shop?.code ? `/chat?shop=${encodeURIComponent(shop.code)}` : '/chat';
-  const showPhotoCard = offeredPhotos === undefined || offeredPhotos.length > 0;
   const totalText = shownTotal !== null ? rupees(shownTotal) : null;
 
   const continueFromShop = () => {
@@ -782,6 +867,62 @@ function OrderPageContent() {
     />
   ));
 
+  // ── Step 2: defaults as chips, suggestions, what each photo is ─────
+  const suggestionsFor = (f: OrderFile): Suggestion[] => {
+    const sm = smart[f.id];
+    return documentSuggestions({ pages: f.pages, options: f, colorPages: sm?.colorPages ?? undefined }, shopCapabilities(shopProducts, f.pageSize), shop?.pricing).filter(
+      (x) => !sm?.dismissed.includes(x.id)
+    );
+  };
+  const photoChoiceOf = (f: OrderFile): PhotoProductId | null => {
+    const c = smart[f.id]?.image?.choice;
+    return c && c !== 'document' ? c : null;
+  };
+  /** The photos to make one sheet from: this one and the others added with it that have the same choice. */
+  const makeSheetFrom = (f: OrderFile) => {
+    const product = photoChoiceOf(f);
+    if (!product) return;
+    const batch = smart[f.id]?.image?.batch;
+    const group = files.filter((x) => smart[x.id]?.image?.batch === batch && photoChoiceOf(x) === product);
+    openPhotoSheet(product, offeredPhotos?.length ? offeredPhotos : undefined, group);
+  };
+  const pendingPhoto = files.find((f) => photoChoiceOf(f));
+  const filesReady = files.length > 0 && !counting && stepState.filesOk;
+  const continueFromFiles = () => {
+    if (!filesReady) return;
+    // Photos chosen as ID card / passport / mini prints are made into a sheet first
+    if (pendingPhoto) return makeSheetFrom(pendingPhoto);
+    goTo('options');
+  };
+  const smartRows = files.length ? (
+    <ul className="space-y-2" aria-label="Your files">
+      {files.map((f) => {
+        const im = smart[f.id]?.image;
+        return (
+          <SmartFileRow
+            key={f.id}
+            file={f}
+            chips={defaultChips(f)}
+            suggestions={suggestionsFor(f)}
+            image={
+              im
+                ? {
+                    choice: im.choice,
+                    choices: imageChoices(offeredPhotos ?? ALL_PHOTOS),
+                    onChoose: (choice) => patchSmart(f.id, { image: { ...im, choice } }),
+                    onMakeSheet: () => makeSheetFrom(f),
+                  }
+                : undefined
+            }
+            onApply={(x) => updateFile(f.id, x.patch)}
+            onDismiss={(x) => patchSmart(f.id, { dismissed: [...(smart[f.id]?.dismissed ?? []), x.id] })}
+            onRemove={() => removeFile(f.id)}
+          />
+        );
+      })}
+    </ul>
+  ) : null;
+
   const breakdown = (
     <dl className="space-y-1.5 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -794,6 +935,12 @@ function OrderPageContent() {
         <dt className="flex items-center gap-1.5 text-muted-foreground"><Truck className="size-4" aria-hidden />{delivery.type === 'delivery' ? 'Delivery' : 'Pickup'}</dt>
         <dd className="tabular-nums">{delivery.type === 'pickup' ? 'Free' : deliveryCharge === null ? 'Choose' : rupees(deliveryCharge)}</dd>
       </div>
+      {discountActive ? (
+        <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400" data-testid="discount-row">
+          <dt>First-order discount</dt>
+          <dd className="tabular-nums">−{rupees(discountPaise / 100)}</dd>
+        </div>
+      ) : null}
       {sums && (!usingCod || shownFee > 0) ? (
         <div className="flex items-center justify-between gap-2">
           <dt className="text-muted-foreground">{usingCod ? 'Cash handling fee' : 'Processing fee (3%)'}</dt>
@@ -855,7 +1002,7 @@ function OrderPageContent() {
   );
 
   const payButton = (
-    <Button size="lg" className="h-12 w-full text-base" onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>
+    <Button size="lg" className="h-12 w-full text-base" onClick={() => pay()} disabled={paying || (isAuthenticated && Boolean(problem))}>
       {paying ? <Loader2 className="animate-spin" /> : <Lock />}
       {payLabel}
     </Button>
@@ -873,11 +1020,18 @@ function OrderPageContent() {
     active === 'shop' ? (
       <Button onClick={continueFromShop} disabled={!shop}>Continue<ArrowRight aria-hidden /></Button>
     ) : active === 'files' ? (
-      files.length ? <Button onClick={() => goTo('options')}>Continue<ArrowRight aria-hidden /></Button> : null
+      files.length ? <Button onClick={continueFromFiles} disabled={!filesReady}>Continue<ArrowRight aria-hidden /></Button> : null
     ) : active === 'options' ? (
       <Button onClick={continueFromOptions} disabled={!stepState.filesOk || !files.length}>Continue<ArrowRight aria-hidden /></Button>
     ) : (
-      <Button onClick={pay} disabled={paying || (isAuthenticated && Boolean(problem))}>{paying ? <Loader2 className="animate-spin" /> : null}{payLabel}</Button>
+      isAuthenticated ? (
+        <Button onClick={() => pay()} disabled={paying || Boolean(problem)}>{paying ? <Loader2 className="animate-spin" /> : null}{payLabel}</Button>
+      ) : (
+        // Signed out: the two ways to pay are in step 4 (sign in, or pay as a guest)
+        <Button onClick={() => (usingCod ? openSignIn() : document.getElementById('pay-options')?.scrollIntoView({ behavior: 'smooth', block: 'center' }))} disabled={paying}>
+          {paying ? <Loader2 className="animate-spin" /> : null}{usingCod ? 'Sign in for cash' : 'Choose how to pay'}
+        </Button>
+      )
     );
   const mobileHint =
     active === 'shop'
@@ -1080,49 +1234,34 @@ function OrderPageContent() {
                 status={statusOf('files')}
                 summary={filesLine(files)}
                 onEdit={canOpen('files') ? () => goTo('files') : undefined}
-                description="PDF, Word or photos. Each document gets its own print options in the next step."
-                footer={files.length ? <div className="flex justify-end max-lg:hidden">{continueButton(() => goTo('options'), false, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
+                description={files.length ? 'We picked the cheapest options. Tap a suggestion to change them, or change anything in the next step.' : 'PDF, Word or photos. We pick the print options for you.'}
+                footerDesktopOnly
+                footer={files.length ? <div className="flex justify-end">{continueButton(continueFromFiles, !filesReady, `Continue with ${files.length} ${files.length === 1 ? 'document' : 'documents'}`)}</div> : undefined}
               >
-                <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
-                <div className="space-y-3">
-                  <p className="text-center text-xs font-semibold uppercase tracking-wider text-muted-foreground" aria-hidden>Or</p>
-                  <div className={cn('grid gap-3', showPhotoCard ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-                    <Link href={chatHref} className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <MessageSquare className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block font-medium">Order in chat</span>
-                        <span className="block text-xs text-muted-foreground">Send files and instructions to the shop</span>
-                      </span>
-                    </Link>
-                    {showPhotoCard ? (
-                      <button
-                        type="button"
-                        onClick={() => openPhotoSheet(offeredPhotos?.[0], offeredPhotos?.length ? offeredPhotos : undefined)}
-                        className="group flex items-start gap-3 rounded-xl border bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <ImageUp className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                        <span className="min-w-0">
-                          <span className="block font-medium">Photos & ID cards</span>
-                          <span className="block text-xs text-muted-foreground">Passport photos and ID copies, sized for you</span>
-                        </span>
-                      </button>
-                    ) : null}
-                    <Link href="/templates" className="group flex items-start gap-3 rounded-xl border bg-background p-4 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <LayoutTemplate className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block font-medium">Make from a template</span>
-                        <span className="block text-xs text-muted-foreground">Resumes, cover pages, forms</span>
-                      </span>
-                    </Link>
-                  </div>
-                </div>
+                {files.length ? (
+                  <>
+                    {/* Files first once something is uploaded; adding more is a small button */}
+                    {smartRows}
+                    <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} compact />
+                  </>
+                ) : (
+                  <>
+                    <FileDropzone inputRef={fileInput} onFiles={(l) => addFiles(l)} busy={counting} />
+                    <p className="text-center text-[13px] text-muted-foreground" data-testid="no-file-links">
+                      No file?{' '}
+                      <Link href={chatHref} className="font-medium text-primary underline-offset-4 hover:underline">Order in chat</Link>
+                      {' · '}
+                      <Link href="/templates" className="font-medium text-primary underline-offset-4 hover:underline">Fill a template</Link>
+                    </p>
+                  </>
+                )}
               </StepSection>
 
               {/* 3. How to print */}
               <StepSection
                 step={STEPS[2]}
                 status={statusOf('options')}
-                summary={optionsLine(files)}
+                summary={pendingPhoto ? 'Set when you make the photo sheet' : optionsLine(files)}
                 onEdit={canOpen('options') ? () => goTo('options') : undefined}
                 description="A4, black & white, single-sided, 1 copy unless you change it."
                 footer={
@@ -1192,12 +1331,40 @@ function OrderPageContent() {
                       <Separator />
                       <div className="flex items-baseline justify-between">
                         <span className="font-medium">Total</span>
-                        {totalText ? <span className="text-2xl font-semibold tabular-nums" data-testid="order-total">{totalText}</span> : <span className="text-sm text-muted-foreground">Calculating…</span>}
+                        {totalText ? (
+                          <span className="flex items-baseline gap-2">
+                            {discountActive && fullTotal !== null ? (
+                              <s className="text-sm tabular-nums text-muted-foreground" data-testid="order-full-total" aria-label={`was ${rupees(fullTotal)}`}>{rupeesExact(Math.round(fullTotal * 100))}</s>
+                            ) : null}
+                            <span className="text-2xl font-semibold tabular-nums" data-testid="order-total">{totalText}</span>
+                          </span>
+                        ) : <span className="text-sm text-muted-foreground">Calculating…</span>}
                       </div>
-                      <div className="space-y-2 max-lg:hidden">
-                        {payButton}
-                        {isAuthenticated && problem ? <p className="text-center text-xs text-muted-foreground">{problem}</p> : null}
-                      </div>
+                      {discountActive && quote ? (
+                        <p className="text-xs text-emerald-700 dark:text-emerald-400" data-testid="discount-note">
+                          {discountBadge(discountPaise, quote.signedIn.percent, quote.signedIn.capped)} · first-order discount for signing in
+                        </p>
+                      ) : null}
+                      {isAuthenticated ? (
+                        <div className="space-y-2 max-lg:hidden">
+                          {payButton}
+                          {problem ? <p className="text-center text-xs text-muted-foreground">{problem}</p> : null}
+                        </div>
+                      ) : usingCod ? (
+                        <div className="space-y-2" data-testid="cod-signin-note">
+                          <p className="text-sm">Cash on pickup needs sign-in, so the shop can confirm the order with you in chat. Sign in to place a cash order, or choose Razorpay to pay online without signing in.</p>
+                          <Button size="lg" className="h-11 w-full" onClick={openSignIn}>Sign in for cash on pickup</Button>
+                        </div>
+                      ) : (
+                        <PayChoiceCards
+                          quote={quote}
+                          fallbackTotal={sums ? Math.round(sums.total * 100) : null}
+                          paying={payingAs}
+                          problem={problem}
+                          onSignIn={openSignIn}
+                          onGuestPay={(g) => void pay(g)}
+                        />
+                      )}
                       <p className="text-xs text-muted-foreground">
                         {usingCod
                           ? 'Cash on Pickup: confirm your order in chat with the shop, then pay cash at the counter when you collect. The shop confirms your payment.'
@@ -1220,8 +1387,8 @@ function OrderPageContent() {
         <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 p-3 backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }} data-testid="mobile-step-bar">
           <div className="mx-auto flex max-w-6xl items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs text-muted-foreground">{mobileHint}</p>
-              <p className="text-lg font-semibold tabular-nums">{totalText ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
+              <p className="truncate text-xs text-muted-foreground">{pendingPhoto ? 'Price shows once the sheet is made' : mobileHint}</p>
+              <p className="text-lg font-semibold tabular-nums">{(pendingPhoto ? null : totalText) ?? <span className="text-sm font-normal text-muted-foreground">Step {stepInfo(active).n} of 4</span>}</p>
             </div>
             {files.length && active === 'pickup' ? (
               <Button variant="outline" size="icon" onClick={addAllToCart} disabled={addingToCart || paying} aria-label="Save to cart for later"><ShoppingCart /></Button>
@@ -1271,7 +1438,7 @@ function OrderPageContent() {
             <DialogTitle>Passport & photo prints</DialogTitle>
             <DialogDescription>Crop your photo and we lay it out on A4 at the exact size, ready to cut.</DialogDescription>
           </DialogHeader>
-          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} initialProduct={photoChoice.product} products={photoChoice.products} />}
+          {photoOpen && <PhotoSheetBuilder onReady={addPhotoSheet} onCancel={() => setPhotoOpen(false)} initialProduct={photoChoice.product} products={photoChoice.products} initialFiles={photoChoice.files} />}
         </DialogContent>
       </Dialog>
       <InlinePhoneModal isOpen={phoneOpen} onClose={() => setPhoneOpen(false)} onPhoneSaved={(phone) => setCustomer((c) => ({ ...c, phone }))} />

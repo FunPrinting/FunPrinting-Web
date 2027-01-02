@@ -3,7 +3,7 @@ import { isAdminSession, requireUser } from '@/lib/authz';
 import connectDB from '@/lib/mongodb';
 import DynamicTemplate from '@/models/DynamicTemplate';
 import { checkRateLimit, generationRateLimit, getClientIdentifier } from '@/lib/ratelimit';
-import { fillDocxTemplate } from '@/lib/docxProcessor';
+import { DocxFileError, fillDocxTemplate } from '@/lib/docxProcessor';
 import { uploadGeneratedFile } from '@/lib/documents/generatedFiles';
 import { withRequestLogger } from '@/lib/logger';
 import { decodeBase64File, fetchTrustedFile, FileFetchError } from '@/lib/documents/fileUrls';
@@ -55,6 +55,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, downloadUrl, message: 'Document generated successfully' });
   } catch (error) {
     if (error instanceof FileFetchError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    if (error instanceof DocxFileError) return NextResponse.json({ success: false, error: error.message }, { status: 400 });
     log.error({ err: error }, 'filled download failed');
     return NextResponse.json({ success: false, error: 'Failed to generate document' }, { status: 500 });
   }

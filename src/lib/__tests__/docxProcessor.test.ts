@@ -179,7 +179,7 @@ describe('docxProcessor (Full Run-Aware XML Pipeline)', () => {
   });
   it('rejects empty or non-ZIP buffers', async () => {
     await expect(fillDocxTemplate(Buffer.alloc(0), { Name: 'A' })).rejects.toThrow(/empty/);
-    await expect(fillDocxTemplate(Buffer.from('not a docx'), { Name: 'A' })).rejects.toThrow(/valid ZIP\/DOCX/);
+    await expect(fillDocxTemplate(Buffer.from('not a docx'), { Name: 'A' })).rejects.toThrow(/not a Word document/);
   });
   it('refuses a zip bomb: XML that expands far beyond any real document', async () => {
     // ~40 MB of XML compresses to ~40 KB; a 20 MB upload could expand to gigabytes

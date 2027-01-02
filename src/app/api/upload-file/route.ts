@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireUser } from '@/lib/authz';
+import { getCustomerUser, hasCustomerBearer, requireUser } from '@/lib/authz';
+import { checkRateLimit, getClientIdentifier, statusRateLimit } from '@/lib/ratelimit';
+import { guestReceiptOwner, newGuestId, readGuestId, setGuestCookie } from '@/lib/guest/session';
 import { uploadFile, resolveStorageProviderName, isR2Configured } from '@/lib/storage';
 import { withRequestLogger } from '@/lib/logger';
 import { PDF_MIME } from '@/lib/uploads/pageCount';
@@ -40,11 +42,30 @@ function storageConfigured(): boolean {
  * Stores the file and a print-ready PDF of it (Word files and images are converted once,
  * here), and returns the URL, the page count of the print-ready PDF and a signed
  * `receipt`. Checkout requires the receipt; page counts from the browser are ignored.
+ *
+ * Signed out (guest checkout): allowed, rate limited by IP; the receipt is issued to this
+ * browser's guest id (httpOnly cookie, src/lib/guest/session.ts).
  */
 export async function POST(request: NextRequest) {
-  const user = await requireUser(request);
-  if (user instanceof NextResponse) return user;
-  const log = withRequestLogger(request);
+  let uid: string;
+  let newGuest: string | null = null;
+  if (hasCustomerBearer(request)) {
+    const user = await requireUser(request);
+    if (user instanceof NextResponse) return user;
+    uid = user.email;
+  } else {
+    const user = await getCustomerUser(request);
+    if (user) {
+      uid = user.email;
+    } else {
+      const limited = await checkRateLimit(statusRateLimit, `upload:guest:${getClientIdentifier(request)}`);
+      if (limited) return limited;
+      const existing = readGuestId(request);
+      if (!existing) newGuest = newGuestId();
+      uid = guestReceiptOwner(existing ?? newGuest!);
+    }
+  }
+  const log = withRequestLogger(request, { guest: uid.startsWith('guest:') });
 
   try {
     const formData = await request.formData();
@@ -95,11 +116,11 @@ export async function POST(request: NextRequest) {
       size: file.size,
       pages: counted.pages,
       estimated: counted.estimated,
-      uid: user.email,
+      uid,
     });
 
     log.info({ mime: file.type, size: file.size, pages: counted.pages, estimated: counted.estimated }, 'file uploaded');
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       fileURL,
       fileType: file.type,
@@ -109,6 +130,8 @@ export async function POST(request: NextRequest) {
       pageCountEstimated: counted.estimated,
       receipt,
     });
+    if (newGuest) setGuestCookie(response, newGuest);
+    return response;
   } catch (error) {
     log.error({ err: error }, 'file upload failed');
     const message = error instanceof Error ? error.message : '';

@@ -74,7 +74,7 @@ test.describe('partner portal', () => {
   test('the owner renames the shop and the navbar updates', async ({ page }) => {
     const { profile } = await stubPortal(page, 'owner');
     await page.goto('/partner/settings');
-    await expect(page.getByText(`1 of 5 people added`)).toBeVisible();
+    await expect(page.getByText(`1 of 5 places used (members and open invitations)`)).toBeVisible();
     await page.getByRole('button', { name: 'Edit' }).click();
     await page.getByLabel('Shop name').fill('Copy Corner Plus');
     await page.getByRole('button', { name: 'Save' }).click();

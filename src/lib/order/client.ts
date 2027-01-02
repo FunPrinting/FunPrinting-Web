@@ -122,6 +122,21 @@ export async function countPages(file: File): Promise<{ pages: number; estimated
   throw new PageCountError(`“${file.name}” isn’t a supported file. Use PDF, Word or an image.`);
 }
 
+/** An image's pixel size, read in the browser without uploading; null if it can't be decoded. */
+export function readImageSize(file: File): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    const done = (v: { width: number; height: number } | null) => {
+      URL.revokeObjectURL(url);
+      resolve(v);
+    };
+    img.onload = () => done(img.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : null);
+    img.onerror = () => done(null);
+    img.src = url;
+  });
+}
+
 export interface UploadResult {
   receipt: string;
   pageCount?: number;

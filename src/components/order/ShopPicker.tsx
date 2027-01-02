@@ -31,6 +31,8 @@ export interface ShopChoice {
   address?: string;
   /** Rupees per colour A4 page, from the shop list (when known). */
   colorRate?: number;
+  /** The partner's prices from the shop list (when known), for the file suggestions' prices. */
+  pricing?: PartnerPricing;
 }
 
 interface DeliveryPoint {
@@ -115,6 +117,7 @@ const toChoice = (loc: PickupLocationItem): ShopChoice => ({
   distance: loc.distance,
   address: loc.address,
   colorRate: colorRateOf(loc.pricing),
+  pricing: loc.pricing ?? undefined,
 });
 
 /**
@@ -297,6 +300,7 @@ export function ShopPicker({ files, value, onChange, autoSelect = true }: { file
           distance: selectedLoc.distance,
           address: selectedLoc.address,
           colorRate: colorRateOf(selectedLoc.pricing),
+          pricing: selectedLoc.pricing ?? undefined,
         },
         selectedLoc.calculatedPrice ?? null
       );

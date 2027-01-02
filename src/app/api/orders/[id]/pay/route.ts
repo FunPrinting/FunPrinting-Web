@@ -86,6 +86,30 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           })()
         : withProcessingFee(rupeesToPaise(locked.amount)); // orders from before Payment Links
 
+    // First-order discount released when the earlier link expired: take it again, or charge full price
+    let discount = locked.discount?.kind === 'first_order' && locked.discount.amountPaise > 0
+      ? { kind: 'first_order' as const, amountPaise: locked.discount.amountPaise, percent: locked.discount.percent }
+      : undefined;
+    let payTotals = totals;
+    if (discount && locked.discount?.released) {
+      const { attachClaimToOrder, claimFirstOrderDiscount } = await import('@/lib/payments/firstOrder');
+      const key = `retry:${locked.orderId}`;
+      const ownerId = locked.userId && /^[0-9a-fA-F]{24}$/.test(locked.userId) ? locked.userId : '';
+      if (ownerId && (await claimFirstOrderDiscount(ownerId, key))) {
+        await attachClaimToOrder(ownerId, key, locked.orderId);
+        await Order.updateOne({ _id: locked._id }, { $unset: { 'discount.released': '' } });
+      } else {
+        payTotals = withProcessingFee(totals.subtotal + discount.amountPaise);
+        discount = undefined;
+        await Order.updateOne(
+          { _id: locked._id },
+          {
+            $set: { amount: payTotals.subtotal / 100, 'pricing.subtotal': payTotals.subtotal / 100, 'pricing.fee': payTotals.fee / 100, 'pricing.total': payTotals.total / 100 },
+            $unset: { discount: '', 'pricing.discount': '' },
+          }
+        );
+      }
+    }
     let partner: { id: string; accountId?: string } | undefined;
     const partnerId = locked.deliveryOption?.partnerId || locked.partnerId;
     if (partnerId) {
@@ -95,7 +119,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       partner = { id: String(doc._id), accountId: doc.razorpayAccountId };
     }
 
-    const payment = await newPaymentAttempt.create({ purpose: 'print_order', user, orderId: locked.orderId, totals, partner });
+    const deliveryPaise = locked.deliveryOption?.type === 'delivery' ? rupeesToPaise(Number(locked.deliveryOption.deliveryCharge) || 0) : 0;
+    const payment = await newPaymentAttempt.create({
+      purpose: 'print_order',
+      user,
+      orderId: locked.orderId,
+      totals: payTotals,
+      partner,
+      delivery: { amount: deliveryPaise, byShop: locked.deliveryOption?.method === 'shop' },
+      discount,
+    });
     const result = await createLinkForPayment(payment, {
       description: `FunPrinting order ${locked.orderId}`,
       customer: { name: locked.customerInfo.name, email: locked.customerInfo.email, contact: locked.customerInfo.phone },

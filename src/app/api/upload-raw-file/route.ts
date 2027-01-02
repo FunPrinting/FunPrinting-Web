@@ -4,6 +4,7 @@ import { uploadFile } from '@/lib/storage';
 import { withRequestLogger } from '@/lib/logger';
 import { decodeBase64File, FileFetchError } from '@/lib/documents/fileUrls';
 import { TEMPLATE_MAX_BYTES } from '@/lib/documents/templates';
+import { notDocxReason } from '@/lib/docxProcessor';
 
 export const runtime = 'nodejs';
 
@@ -31,7 +32,9 @@ export async function POST(request: NextRequest) {
     const ext = String(fileName).toLowerCase().split('.').pop() || '';
     const type = TYPES[ext] ?? (contentType === DOCX ? TYPES.docx : contentType === 'application/pdf' ? TYPES.pdf : undefined);
     if (!type || !type.magic(buffer)) {
-      return NextResponse.json({ success: false, error: 'Only Word (.docx) and PDF files can be uploaded' }, { status: 400 });
+      // A .doc or a password-protected .docx gets a reason and what to do about it
+      const reason = type === TYPES.docx ? notDocxReason(buffer) : null;
+      return NextResponse.json({ success: false, error: reason ?? 'Only Word (.docx) and PDF files can be uploaded' }, { status: 400 });
     }
     const url = await uploadFile(buffer, 'raw-templates', type.mime);
     return NextResponse.json({ success: true, url, message: 'File uploaded successfully' });

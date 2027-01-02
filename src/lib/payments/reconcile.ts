@@ -1,4 +1,5 @@
 import 'server-only';
+import { releaseFirstOrderDiscount } from '@/lib/payments/firstOrder';
 import connectDB from '@/lib/mongodb';
 import Payment, { type IPayment } from '@/models/Payment';
 import Order from '@/models/Order';
@@ -42,6 +43,11 @@ export async function markLinkClosed(paymentLinkId: string, status: 'expired' | 
     { 'razorpay.paymentLinkId': paymentLinkId, status: 'created' },
     { $set: { status }, $push: { events: { at: new Date(), type: `link_${status}`, source } } }
   );
+  if (res.modifiedCount > 0) {
+    // Unpaid: the first-order discount goes back to the account (docs/PAYMENTS.md)
+    const p = await Payment.findOne({ 'razorpay.paymentLinkId': paymentLinkId }).select('orderId discount').lean<{ orderId?: string; discount?: { amountPaise?: number } } | null>();
+    if (p?.discount?.amountPaise) await releaseFirstOrderDiscount(p.orderId).catch(() => undefined);
+  }
   return res.modifiedCount > 0;
 }
 
@@ -210,11 +216,13 @@ export async function reconcilePayments({ limit = 50 } = {}): Promise<ReconcileR
   }
 
   const cutoff = new Date(now - UNPAID_ORDER_TTL_HOURS * 3600_000);
+  const discounted = await Order.find({ status: 'pending_payment', paymentStatus: 'pending', createdAt: { $lt: cutoff }, 'discount.kind': 'first_order' }).select('orderId').lean<Array<{ orderId: string }>>();
   const res = await Order.updateMany(
     { status: 'pending_payment', paymentStatus: 'pending', createdAt: { $lt: cutoff } },
     { $set: { status: 'cancelled', paymentStatus: 'failed' } }
   );
   report.ordersCancelled = res.modifiedCount;
+  for (const o of discounted) await releaseFirstOrderDiscount(o.orderId).catch(() => undefined);
 
   logger.info(report, 'payment reconcile finished');
   return report;

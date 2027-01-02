@@ -15,6 +15,22 @@ export interface IOrder {
   deletedUser?: boolean;
   /** Email the customer typed at checkout, when it differs from the account email. */
   contactEmail?: string;
+  /** Placed without signing in (guest checkout, docs/PAYMENTS.md#guest-checkout). */
+  guest?: boolean;
+  guestAccess?: {
+    name: string;
+    phone: string; // 10 digits
+    email?: string;
+    /** SHA-256 (hex) of the private link token; the token itself is never stored. */
+    tokenHash: string;
+    /** Token sealed for the receipt email only (AES-GCM); removed once the email is sent. */
+    tokenSealed?: string;
+    /** What the customer tells the shop at pickup (name is the backup). */
+    pickupCode: string;
+    claimedAt?: Date;
+  };
+  /** Platform discount taken off the subtotal (the shop's share is unchanged). */
+  discount?: { kind: 'first_order'; amountPaise: number; percent: number; phone?: string; released?: boolean };
   orderType: 'file' | 'template';
   fileURL?: string; // Legacy: single file URL (for backward compatibility)
   fileURLs?: string[]; // Array of file URLs for multiple files
@@ -100,6 +116,7 @@ export interface IOrder {
     fee: number;
     total: number;
     delivery: number;
+    discount?: number; // rupees, platform discount taken off the subtotal
     files: Array<{ name: string; pages: number; colorPages: number; bwPages: number; amount: number }>;
     partnerPricing: boolean;
   };
@@ -200,6 +217,23 @@ const orderSchema = new mongoose.Schema<IOrder>({
   userId: { type: String, required: false },
   deletedUser: { type: Boolean },
   contactEmail: { type: String, required: false },
+  guest: { type: Boolean },
+  guestAccess: {
+    name: String,
+    phone: String,
+    email: String,
+    tokenHash: String,
+    tokenSealed: String,
+    pickupCode: String,
+    claimedAt: Date,
+  },
+  discount: {
+    kind: { type: String, enum: ['first_order'] },
+    amountPaise: { type: Number, min: 0 },
+    percent: Number,
+    phone: String,
+    released: Boolean,
+  },
   orderType: {
     type: String,
     enum: ['file', 'template'],
@@ -314,6 +348,7 @@ const orderSchema = new mongoose.Schema<IOrder>({
     fee: Number,
     total: Number,
     delivery: Number,
+    discount: Number,
     files: [{ _id: false, name: String, pages: Number, colorPages: Number, bwPages: Number, amount: Number }],
     partnerPricing: Boolean,
   },
@@ -447,6 +482,9 @@ orderSchema.index({ partnerId: 1, status: 1 });
 orderSchema.index({ 'deliveryOption.partnerId': 1, status: 1 });
 orderSchema.index({ paymentStatus: 1, createdAt: 1 });
 orderSchema.index({ paymentRef: 1 }, { sparse: true });
+// Linking guest orders to an account later (by verified email), and the discount phone check
+orderSchema.index({ 'guestAccess.email': 1 }, { partialFilterExpression: { guest: true } });
+orderSchema.index({ 'discount.phone': 1 }, { partialFilterExpression: { 'discount.kind': 'first_order' } });
 // One order per checkout request (double clicks and retries return the same order)
 orderSchema.index(
   { 'customerInfo.email': 1, checkoutKey: 1 },

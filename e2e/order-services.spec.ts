@@ -40,8 +40,8 @@ test.describe('the 4-step order flow', () => {
     // One way to upload, and the other ways to order
     await expect(page.getByRole('button', { name: 'Choose files' })).toHaveCount(1);
     await expect(page.getByRole('link', { name: /Order in chat/ })).toHaveAttribute('href', `/chat?shop=${CODE}`);
-    await expect(page.getByRole('link', { name: /Make from a template/ })).toHaveAttribute('href', '/templates');
-    // This shop prints no photos
+    await expect(page.getByRole('link', { name: 'Fill a template' })).toHaveAttribute('href', '/templates');
+    // Step 2 is upload only: no photo card
     await expect(page.getByRole('button', { name: /Photos & ID cards/ })).toHaveCount(0);
     // The old service cards are gone
     await expect(page.getByRole('radiogroup', { name: 'Choose a service' })).toHaveCount(0);
@@ -71,13 +71,15 @@ test.describe('the 4-step order flow', () => {
     await expect(step(page, 'shop').getByTestId('step-shop-summary')).toContainText(SHOP.businessName);
   });
 
-  test('adding a PDF jumps to "How to print" with A4, B&W, single-sided, 1 copy', async ({ page }) => {
+  test('adding a PDF stays on "What to print" with its defaults, then Continue shows A4, B&W, single-sided, 1 copy', async ({ page }) => {
     await signIn(page, null);
     await stubOrderPage(page, { partners: [] });
     await stubQrShop(page);
     await page.goto(`/order?shop=${CODE}`);
     await page.locator('input[type=file]').setInputFiles(await pdfFile('notes.pdf', 3));
-
+    await expect(activeStep(page)).toContainText('What to print');
+    await expect(page.getByTestId('default-chips')).toHaveText(/A4\s*B&W\s*1-sided\s*3 pages/);
+    await visibleButton(page, 'Continue').click();
     await expect(activeStep(page)).toContainText('How to print');
     await expect(page.getByRole('heading', { name: /How to print/ })).toBeFocused();
     await expect(step(page, 'files').getByTestId('step-files-summary')).toHaveText('notes.pdf · 3 pages');
@@ -107,6 +109,8 @@ test.describe('the 4-step order flow', () => {
     await stubQrShop(page);
     await page.goto(`/order?shop=${CODE}&product=print_a3`);
     await page.locator('input[type=file]').setInputFiles(await pdfFile('poster.pdf', 2));
+    await expect(page.getByTestId('default-chips')).toContainText('A3');
+    await visibleButton(page, 'Continue').click();
     const paper = page.getByRole('radiogroup', { name: 'Paper size' });
     await expect(paper.getByRole('radio', { name: 'A3', exact: true })).toHaveAttribute('aria-checked', 'true');
   });
@@ -117,6 +121,7 @@ test.describe('the 4-step order flow', () => {
     await page.goto('/order');
     await visibleButton(page, 'Continue').click();
     await page.locator('input[type=file]').setInputFiles(await pdfFile('notes.pdf', 3));
+    await visibleButton(page, 'Continue').click();
     await expect(activeStep(page)).toContainText('How to print');
     await visibleButton(page, 'Continue').click();
 

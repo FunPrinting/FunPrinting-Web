@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
+  ChevronDown,
   Download,
   ExternalLink,
   FileText,
@@ -14,6 +15,7 @@ import {
   Package,
   Printer,
   Shield,
+  Mail,
   ShoppingCart,
   Store,
   User,
@@ -57,6 +59,41 @@ const STORE_LINKS = [
 
 const INSTALL_PILL =
   'ml-1 inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary transition-all hover:bg-primary/10 hover:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer';
+
+/** Profile and My templates: behind the account row in the phone menu. */
+const ACCOUNT_LINKS = [
+  { href: '/profile', label: 'Profile', icon: User },
+  { href: '/my-templates', label: 'My templates', icon: FileText },
+];
+/** Order of the always-visible links in the phone menu. */
+const MAIN_ORDER = ['/order', '/my-orders', '/messages', '/templates', '/partner', '/contact'];
+const MAIN_ICONS: Record<string, typeof User> = {
+  '/order': Printer,
+  '/my-orders': Package,
+  '/messages': MessageSquare,
+  '/templates': FileText,
+  '/partner': Store,
+  '/contact': Mail,
+};
+const ACCOUNT_OPEN_KEY = 'fp.drawer.accountOpen';
+
+/** One phone-menu row: 44px tall, 20px icon, 15px text. */
+function DrawerLink({ href, icon: Icon, label, active, onNavigate }: { href: string; icon?: typeof User; label: string; active: boolean; onNavigate: () => void }) {
+  return (
+    <Link
+      href={href}
+      onClick={onNavigate}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex min-h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-medium transition-colors hover:bg-muted',
+        active ? 'bg-accent text-accent-foreground' : 'text-foreground'
+      )}
+    >
+      {Icon ? <Icon className={cn('size-5', active ? 'text-accent-foreground' : 'text-muted-foreground')} aria-hidden /> : null}
+      <span>{label}</span>
+    </Link>
+  );
+}
 
 function initials(user?: SessionUser) {
   const s = (user?.name || user?.email || '?').trim();
@@ -287,6 +324,26 @@ export default function Navbar() {
   const adminUrl = useAdminPortalUrl();
   const isActive = useActive();
   const [open, setOpen] = useState(false);
+  const pathname = usePathname();
+  // Account links in the phone menu: closed by default, remembered on this device, open when you're on one of them
+  const onAccountPage = ACCOUNT_LINKS.some((l) => isActive(l.href));
+  const [accountPref, setAccountPref] = useState(false);
+  useEffect(() => {
+    try {
+      setAccountPref(localStorage.getItem(ACCOUNT_OPEN_KEY) === '1');
+    } catch {}
+  }, []);
+  const [accountOverride, setAccountOverride] = useState<boolean | null>(null);
+  useEffect(() => setAccountOverride(null), [pathname]);
+  const accountOpen = accountOverride ?? (accountPref || onAccountPage);
+  const toggleAccount = () => {
+    const next = !accountOpen;
+    setAccountOverride(next);
+    setAccountPref(next);
+    try {
+      localStorage.setItem(ACCOUNT_OPEN_KEY, next ? '1' : '0');
+    } catch {}
+  };
 
   const name = adminInfo?.name || 'Fun Printing';
   const links = STORE_LINKS.filter((l) => !l.requireAuth || isAuthenticated);
@@ -382,10 +439,16 @@ export default function Navbar() {
               </SheetHeader>
 
               <div className="flex-1 overflow-y-auto">
-                {/* 1. Signed-In User Card at Top */}
+                {/* 1. Account row: tap to show Profile and My templates (docs: drawer pattern like Gmail's account switcher) */}
                 {isAuthenticated && user ? (
-                  <div className="border-b p-4 bg-muted/40">
-                    <div className="flex items-center gap-3">
+                  <div className="border-b">
+                    <button
+                      type="button"
+                      onClick={toggleAccount}
+                      aria-expanded={accountOpen}
+                      aria-controls="drawer-account-links"
+                      className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
                       <Avatar className="size-10">
                         {(user as SessionUser).image ? (
                           <AvatarImage src={(user as SessionUser).image || undefined} alt="" />
@@ -396,7 +459,7 @@ export default function Navbar() {
                       </Avatar>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold">{user.name || 'Your account'}</span>
+                          <span className="truncate text-base font-semibold">{user.name || 'Your account'}</span>
                           {isAdmin && (
                             <Badge variant="secondary" className="text-[10px] h-4 px-1.5 font-bold shrink-0">
                               Admin
@@ -408,7 +471,28 @@ export default function Navbar() {
                             </Badge>
                           )}
                         </div>
-                        <div className="truncate text-xs text-muted-foreground">{user.email}</div>
+                        <div className="truncate text-[13px] text-muted-foreground">{user.email}</div>
+                      </div>
+                      <span className="grid size-11 shrink-0 place-items-center" aria-hidden>
+                        <ChevronDown className={cn('size-5 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', accountOpen && 'rotate-180')} />
+                      </span>
+                      <span className="sr-only">{accountOpen ? 'Hide account links' : 'Show account links'}</span>
+                    </button>
+                    <div
+                      id="drawer-account-links"
+                      className={cn(
+                        'grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none',
+                        accountOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+                      )}
+                      inert={!accountOpen}
+                    >
+                      {/* visibility also hides the folded links from taps and screen readers, after the 200 ms fold */}
+                      <div className={cn('min-h-0 overflow-hidden transition-[visibility] duration-200 motion-reduce:transition-none', !accountOpen && 'invisible')}>
+                        <div className="space-y-0.5 bg-muted/40 px-3 pb-3 pl-7">
+                          {ACCOUNT_LINKS.map((l) => (
+                            <DrawerLink key={l.href} href={l.href} icon={l.icon} label={l.label} active={isActive(l.href)} onNavigate={() => setOpen(false)} />
+                          ))}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -449,93 +533,25 @@ export default function Navbar() {
                   </div>
                 ) : null}
 
-                {/* 3. Account Links (when authenticated) */}
-                {isAuthenticated && (
-                  <div className="p-3 border-b space-y-0.5">
-                    <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Your Account
-                    </div>
-                    <Link
-                      href="/profile"
-                      onClick={() => setOpen(false)}
-                      className={cn(
-                        'flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
-                        isActive('/profile') && 'bg-accent text-accent-foreground'
-                      )}
-                    >
-                      <User className="size-4 text-muted-foreground" />
-                      <span>Profile</span>
-                    </Link>
-                    <Link
-                      href="/my-orders"
-                      onClick={() => setOpen(false)}
-                      className={cn(
-                        'flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
-                        isActive('/my-orders') && 'bg-accent text-accent-foreground'
-                      )}
-                    >
-                      <Package className="size-4 text-muted-foreground" />
-                      <span>My orders</span>
-                    </Link>
-                    <Link
-                      href="/my-templates"
-                      onClick={() => setOpen(false)}
-                      className={cn(
-                        'flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
-                        isActive('/my-templates') && 'bg-accent text-accent-foreground'
-                      )}
-                    >
-                      <FileText className="size-4 text-muted-foreground" />
-                      <span>My templates</span>
-                    </Link>
-                    <Link
-                      href="/messages"
-                      onClick={() => setOpen(false)}
-                      className={cn(
-                        'flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
-                        isActive('/messages') && 'bg-accent text-accent-foreground'
-                      )}
-                    >
-                      <MessageSquare className="size-4 text-muted-foreground" />
-                      <span>Messages</span>
-                    </Link>
-                  </div>
-                )}
-
-                {/* 4. Store Navigation Section */}
-                <div className="p-3 space-y-0.5">
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Store
-                  </div>
+                {/* 3. Main links: My orders and Messages always visible (what returning customers open most) */}
+                <div className="space-y-0.5 p-3">
                   {links
-                    .filter((l) => l.href !== '/my-orders' && l.href !== '/my-templates' && l.href !== '/messages')
+                    .filter((l) => l.href !== '/my-templates')
+                    .sort((x, y) => MAIN_ORDER.indexOf(x.href) - MAIN_ORDER.indexOf(y.href))
                     .map((l) => (
-                      <Link
+                      <DrawerLink
                         key={l.href}
                         href={l.href}
-                        onClick={() => setOpen(false)}
-                        aria-current={isActive(l.href) ? 'page' : undefined}
-                        className={cn(
-                          'flex items-center rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
-                          isActive(l.href) ? 'bg-accent text-accent-foreground' : 'text-foreground'
-                        )}
-                      >
-                        {l.label}
-                      </Link>
+                        icon={MAIN_ICONS[l.href]}
+                        label={l.label}
+                        active={isActive(l.href)}
+                        onNavigate={() => setOpen(false)}
+                      />
                     ))}
+                </div>
 
-                  <Link
-                    href="/download"
-                    onClick={() => setOpen(false)}
-                    aria-current={isActive('/download') ? 'page' : undefined}
-                    className={cn(
-                      'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted',
-                      isActive('/download') ? 'bg-accent text-accent-foreground' : 'text-foreground'
-                    )}
-                  >
-                    <Download className="size-4 text-muted-foreground" />
-                    <span>Get the app</span>
-                  </Link>
+                <div className="space-y-0.5 border-t p-3">
+                  <DrawerLink href="/download" icon={Download} label="Get the app" active={isActive('/download')} onNavigate={() => setOpen(false)} />
 
                   {/* Install Web App Option (Mobile): only when the browser can install it right here */}
                   {!isInstalled && canInstallNative && (
@@ -544,9 +560,9 @@ export default function Navbar() {
                         setOpen(false);
                         triggerInstall();
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-semibold text-primary bg-primary/5 hover:bg-primary/10 transition-colors"
+                      className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-[15px] font-semibold text-primary bg-primary/5 hover:bg-primary/10 transition-colors"
                     >
-                      <Download className="size-4" />
+                      <Download className="size-5" aria-hidden />
                       <span className="flex-1 text-left">Install web app</span>
                       <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-primary">
                         App

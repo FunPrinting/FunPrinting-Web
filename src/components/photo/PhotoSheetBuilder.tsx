@@ -42,6 +42,8 @@ export interface PhotoSheetBuilderProps {
   /** Products to offer (e.g. only what the chosen shop does). Default: all three. */
   products?: PhotoProductId[];
   initialProduct?: PhotoProductId;
+  /** Photos already chosen on the order page, placed in the first slots (ID card: front, then back). */
+  initialFiles?: File[];
   /** Text of the final button. Default "Add to order". */
   submitLabel?: string;
   className?: string;
@@ -86,10 +88,15 @@ async function imageSize(url: string): Promise<{ width: number; height: number }
   });
 }
 
-export function PhotoSheetBuilder({ onReady, onCancel, products = ALL, initialProduct, submitLabel = 'Add to order', className }: PhotoSheetBuilderProps) {
+export function PhotoSheetBuilder({ onReady, onCancel, products = ALL, initialProduct, initialFiles, submitLabel = 'Add to order', className }: PhotoSheetBuilderProps) {
   const offered = products.length ? products : ALL;
   const [product, setProduct] = useState<PhotoProductId>(initialProduct && offered.includes(initialProduct) ? initialProduct : offered[0]);
-  const [perSheet, setPerSheet] = useState(() => defaultPerSheet(product));
+  // Mini prints handed over by the order page: enough prints per sheet for all of them
+  const [perSheet, setPerSheet] = useState(() => {
+    const n = initialFiles?.length ?? 0;
+    const choices = perSheetChoices(product);
+    return product === 'mini_prints' && n > defaultPerSheet(product) ? choices.find((c) => c >= n) ?? Math.max(...choices) : defaultPerSheet(product);
+  });
   const [size, setSize] = useState<PassportSize>('passport_35x45');
   const [slots, setSlots] = useState<Array<Slot | null>>([]);
   const [active, setActive] = useState(0);
@@ -180,6 +187,15 @@ export function PhotoSheetBuilder({ onReady, onCancel, products = ALL, initialPr
       aborts.current.delete(slot.id);
     }
   };
+
+  // Photos handed over by the order page go into the first slots, once
+  const placedInitial = useRef(false);
+  useEffect(() => {
+    if (placedInitial.current || !initialFiles?.length) return;
+    placedInitial.current = true;
+    initialFiles.slice(0, labels.length).forEach((f, i) => void addPhoto(i, f));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on open
+  }, []);
 
   const filled = slots.slice(0, labels.length).filter((s): s is Slot => Boolean(s));
   const mainMissing = !slots[0];

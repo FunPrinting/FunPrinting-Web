@@ -12,16 +12,88 @@ function assertPartSizes(zip: PizZip, paths: string[]): void {
   for (const path of paths) {
     const data = (zip.files[path] as unknown as { _data?: { uncompressedSize?: number; compressionMethod?: string; getCompressedContent?: () => Uint8Array } })._data;
     if (!data || typeof data.getCompressedContent !== 'function') continue; // added in memory, not read from a file
-    if ((data.uncompressedSize ?? 0) > MAX_XML_PART_BYTES) throw new Error('Document is too large to process');
+    if ((data.uncompressedSize ?? 0) > MAX_XML_PART_BYTES) throw new DocxFileError('Document is too large to process');
     if (data.compressionMethod === '\x08\x00') {
       try {
         inflateRawSync(data.getCompressedContent(), { maxOutputLength: MAX_XML_PART_BYTES });
       } catch (error) {
-        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new Error('Document is too large to process');
-        throw new Error('Corrupted DOCX file');
+        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new DocxFileError('Document is too large to process');
+        throw new DocxFileError(DAMAGED_DOCX);
       }
     }
   }
+}
+
+/** A file that cannot be used as a .docx template. The message is meant for the user. */
+export class DocxFileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DocxFileError';
+  }
+}
+
+const CFB_MAGIC = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+
+/**
+ * Why a file is not a .docx, in words for the user, or null when it is a zip. Word 97-2003
+ * files and password-protected .docx files are both OLE compound files (not zips); the
+ * encrypted kind holds an "EncryptedPackage" stream.
+ */
+export function notDocxReason(buf: Buffer): string | null {
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b) return null;
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(CFB_MAGIC)) {
+    if (buf.includes(Buffer.from('EncryptedPackage', 'utf16le'))) {
+      return 'This Word file is password-protected. Remove the password in Word (File > Info > Protect Document), save it, and upload it again.';
+    }
+    if (buf.includes(Buffer.from('WordDocument', 'utf16le'))) {
+      return 'This is an old Word 97-2003 (.doc) file. Open it in Word, save it as a Word Document (.docx), and upload that file.';
+    }
+  }
+  return 'This file is not a Word document (.docx).';
+}
+
+const DAMAGED_DOCX = 'This .docx file is damaged or incomplete. Open it in Word, save it again, and upload the new file.';
+
+/** Opens a .docx, with a user-facing DocxFileError for anything that is not a readable one. */
+function openDocx(buf: Buffer): PizZip {
+  if (!buf || buf.length === 0) throw new DocxFileError('The file is empty.');
+  const reason = notDocxReason(buf);
+  if (reason) throw new DocxFileError(reason);
+  let zip: PizZip;
+  try {
+    zip = new PizZip(buf);
+  } catch {
+    throw new DocxFileError(DAMAGED_DOCX);
+  }
+  if (!zip.file('word/document.xml')) throw new DocxFileError('This file is not a Word document (.docx).');
+  return zip;
+}
+
+const DOCX_MAIN_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+
+/**
+ * Word refuses to open a .docx whose main part is declared as a macro document (.docm) or a
+ * template (.dotx/.dotm), which is what a renamed file is. Declares it as a document and drops
+ * the macros, which a filled customer document should not carry anyway.
+ */
+function makePlainDocx(zip: PizZip): void {
+  const types = zip.file('[Content_Types].xml')?.asText();
+  if (!types) return;
+  let next = types.replace(
+    /application\/vnd\.(?:ms-word\.document\.macroEnabled|ms-word\.template\.macroEnabledTemplate|openxmlformats-officedocument\.wordprocessingml\.template)\.main\+xml/g,
+    DOCX_MAIN_TYPE
+  );
+  const macroParts = Object.keys(zip.files).filter((f) => /^word\/(?:vbaProject\.bin|vbaData\.xml|_rels\/vbaProject\.bin\.rels)$/.test(f));
+  if (macroParts.length) {
+    for (const f of macroParts) {
+      zip.remove(f);
+      next = next.replace(new RegExp(`<Override[^>]*PartName="/${f.replace(/[.]/g, '\\.')}"[^>]*/>`, 'g'), '');
+    }
+    const relsPath = 'word/_rels/document.xml.rels';
+    const rels = zip.file(relsPath)?.asText();
+    if (rels) zip.file(relsPath, rels.replace(/<Relationship[^>]*Type="[^"]*\/vbaProject"[^>]*\/>/g, ''));
+  }
+  if (next !== types) zip.file('[Content_Types].xml', next);
 }
 
 /**
@@ -46,6 +118,14 @@ function sanitizeFormData(data: Record<string, unknown>): Record<string, unknown
   }
   return sanitized;
 }
+
+/**
+ * A `{{placeholder}}` as listed on the template form: a name that starts with a letter in any
+ * script (Hindi too) and holds letters, combining marks, digits, spaces, `_ . - ' ’`. Spaces
+ * just inside the braces are allowed. Code such as `style={{ color: 'red' }}` or `{{a: 1}}`
+ * does not match. Filling accepts any name between `{{ }}` that has a form value.
+ */
+export const PLACEHOLDER_PATTERN = /\{\{\s*(\p{L}[\p{L}\p{M}\p{N}_\s.'\u2019-]*?)\s*\}\}/u;
 
 /**
  * Normalize placeholder name (collapse spaces to underscores) for flexible matching.
@@ -87,6 +167,9 @@ function buildDataLookup(data: Record<string, unknown>): Map<string, string> {
   return lookup;
 }
 
+/** A `<w:t>` text node. Not a self-closing `<w:t xml:space="preserve"/>`, which would swallow the following runs. */
+const TEXT_NODE = /<w:t(?:\s[^>]*?)?(?<!\/)>([\s\S]*?)<\/w:t>/;
+
 interface TextNodeSpan {
   fullMatchStart: number;
   fullMatchEnd: number;
@@ -111,7 +194,7 @@ function replaceParagraphRuns(
   pXml: string,
   findReplacements: (paragraphText: string) => SpanReplacement[] | null
 ): string {
-  const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
+  const tRegex = new RegExp(TEXT_NODE.source, 'g');
   const nodes: TextNodeSpan[] = [];
   let match: RegExpExecArray | null;
   let fullText = '';
@@ -196,6 +279,28 @@ function getTargetXmlPaths(zip: PizZip): string[] {
 }
 
 /**
+ * A content control bound to data (`<w:dataBinding>`, e.g. Word's cover page Title or Company
+ * fields) shows the value in its data part, not its own text: Word and LibreOffice redisplay
+ * `{{College}}` from customXml/item1.xml even after the control's text was filled. The data
+ * parts are plain XML text, so placeholders in them are replaced directly.
+ */
+function fillBoundData(zip: PizZip, lookup: Map<string, string>): void {
+  const parts = Object.keys(zip.files).filter((f) => /^customXml\/item\d+\.xml$/.test(f) || /^docProps\/(core|app|custom)\.xml$/.test(f));
+  assertPartSizes(zip, parts);
+  for (const part of parts) {
+    const xml = zip.file(part)?.asText();
+    if (!xml || !xml.includes('{{')) continue;
+    const next = xml.replace(/\{\{([^{}<>]+)\}\}/g, (whole, rawKey: string) => {
+      const key = rawKey.trim();
+      const normalized = normalizePlaceholderName(key);
+      const value = lookup.get(key) ?? lookup.get(key.toLowerCase()) ?? lookup.get(normalized) ?? lookup.get(normalized.toLowerCase());
+      return value === undefined ? whole : escapeXml(value);
+    });
+    if (next !== xml) zip.file(part, next);
+  }
+}
+
+/**
  * Fill a DOCX template using the Full Run-Aware XML Pipeline.
  *
  * Coalesces split `<w:r><w:t>` runs per paragraph so fragmented tags like
@@ -204,22 +309,13 @@ function getTargetXmlPaths(zip: PizZip): string[] {
  * double-braces (such as React JSX `style={{ ... }}` in lab manuals) untouched.
  */
 export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, unknown>): Promise<Buffer> {
-  if (!docxBuffer || docxBuffer.length === 0) {
-    throw new Error('Invalid DOCX buffer: buffer is empty or null');
-  }
-  if (docxBuffer.length < 4 || docxBuffer[0] !== 0x50 || docxBuffer[1] !== 0x4b) {
-    throw new Error('Invalid DOCX file: file does not appear to be a valid ZIP/DOCX file');
-  }
-
+  const zip = openDocx(docxBuffer);
   const cleanData = sanitizeFormData(data || {});
   const lookup = buildDataLookup(cleanData);
 
-  const zip = new PizZip(docxBuffer);
   const targetPaths = getTargetXmlPaths(zip);
-  if (!zip.file('word/document.xml')) {
-    throw new Error('Document XML not found in DOCX file');
-  }
   assertPartSizes(zip, targetPaths);
+  makePlainDocx(zip);
 
   for (const xmlPath of targetPaths) {
     const file = zip.file(xmlPath);
@@ -258,6 +354,7 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
     zip.file(xmlPath, xmlContent);
   }
 
+  fillBoundData(zip, lookup);
   return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
@@ -267,15 +364,11 @@ export async function fillDocxTemplate(docxBuffer: Buffer, data: Record<string, 
  */
 export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]> {
   try {
-    const zip = new PizZip(docxBuffer);
-    if (!zip.file('word/document.xml')) {
-      throw new Error('Document XML not found in DOCX file');
-    }
-
+    const zip = openDocx(docxBuffer);
     assertPartSizes(zip, getTargetXmlPaths(zip));
 
     const found = new Set<string>();
-    const placeholderRegex = /\{\{([A-Za-z][A-Za-z0-9_\s]*)\}\}/g;
+    const placeholderRegex = new RegExp(PLACEHOLDER_PATTERN.source, 'gu');
 
     for (const xmlPath of getTargetXmlPaths(zip)) {
       const file = zip.file(xmlPath);
@@ -283,7 +376,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
       const xmlContent = file.asText();
       const paragraphs = paragraphSegments(xmlContent).filter((_, i) => i % 2 === 0);
       for (const pXml of paragraphs) {
-        const tRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>/g;
+        const tRegex = new RegExp(TEXT_NODE.source, 'g');
         let paragraphText = '';
         let tMatch: RegExpExecArray | null;
         while ((tMatch = tRegex.exec(pXml)) !== null) {
@@ -293,7 +386,8 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
         let pMatch: RegExpExecArray | null;
         placeholderRegex.lastIndex = 0;
         while ((pMatch = placeholderRegex.exec(paragraphText)) !== null) {
-          const name = pMatch[1].trim();
+          // "Full Name" typed with a non-breaking or double space is the same field
+          const name = pMatch[1].replace(/\s+/g, ' ').trim();
           if (name) found.add(name);
         }
       }
@@ -301,6 +395,7 @@ export async function extractPlaceholders(docxBuffer: Buffer): Promise<string[]>
 
     return Array.from(found);
   } catch (error) {
+    if (error instanceof DocxFileError) throw error;
     console.error('Error extracting placeholders:', error);
     throw new Error('Failed to extract placeholders from DOCX');
   }

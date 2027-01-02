@@ -182,6 +182,13 @@ export function getAuthOptions(host?: string | null): NextAuthOptions {
             token.id = dbUser._id.toString();
             token.image = dbUser.profilePicture || user.image;
             token.role = dbUser.role;
+            // Guest orders placed with this (verified) email become this account's
+            try {
+              const { linkGuestOrdersByEmail } = await import('@/lib/guest/claim');
+              await linkGuestOrdersByEmail(dbUser._id.toString());
+            } catch (linkError) {
+              console.error('Linking guest orders failed:', linkError);
+            }
           } else {
             token.id = user.id;
             token.image = user.image;
