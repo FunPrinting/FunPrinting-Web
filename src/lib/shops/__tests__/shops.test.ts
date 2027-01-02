@@ -17,7 +17,9 @@ describe('shop codes', () => {
   });
   it('are practically unique and use the whole alphabet', () => {
     const codes = new Set(Array.from({ length: 5000 }, generateShopCode));
-    expect(codes.size).toBe(5000);
+    // 6 characters from the alphabet: a repeat in 5,000 is rare but possible (about 1 in 100
+    // runs); createShopWithCode retries on a taken code, so only near-uniqueness matters here
+    expect(codes.size).toBeGreaterThan(4990);
     const seen = new Set([...codes].join(''));
     expect(seen.size).toBe(SHOP_CODE_ALPHABET.length);
   });
